@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>马恩文集 · PDF.js 阅读器</title>
+  <link rel="stylesheet" href="../vendor/pdfjs/web/pdf_viewer.css">
+  <link rel="stylesheet" href="../base.css">
+  <link rel="stylesheet" href="../reader.css">
+</head>
+<body class="spa-pdf-reader">
+  <header class="site-header">
+    <a class="brand" href="../"><span class="brand-mark">M</span><span class="brand-label">PDF.js 对照阅读</span></a>
+    <div class="page-context"><strong data-page-section>正在加载</strong><span data-page-context>HTML ↔ PDF</span></div>
+    <div class="header-actions">
+      <select class="header-select" data-volume-select aria-label="切换卷册"></select>
+      <form class="page-form" data-page-form aria-label="跳转文本页"><input data-page-input type="number" min="1" inputmode="numeric" aria-label="文本页码"><button type="submit">跳转</button></form>
+      <button class="icon-button" type="button" data-copy-citation>引用</button>
+      <button class="icon-button" type="button" data-open-toc aria-expanded="false">目录</button>
+    </div>
+  </header>
+  <button class="toc-backdrop" type="button" data-close-toc aria-label="关闭目录"></button>
+  <aside class="toc-drawer" aria-label="卷册目录">
+    <div class="toc-header"><strong>目录</strong><button type="button" data-close-toc aria-label="关闭目录">×</button></div>
+    <ol class="toc-list"></ol>
+  </aside>
+  <main class="pdf-reader-grid">
+    <article class="text-pane"><div class="prose"><p>正在读取文本页面……</p></div></article>
+    <div class="pane-splitter" role="separator" aria-orientation="vertical" aria-label="调整文本与 PDF 宽度" tabindex="0"></div>
+    <aside class="pdf-pane" aria-label="整卷扫描 PDF">
+      <div class="pdf-tools" role="toolbar" aria-label="PDF 工具">
+        <div class="pdf-tool-group"><button type="button" data-pdf-direction aria-pressed="false">左右翻页</button><button type="button" data-invert aria-pressed="false">反色</button></div>
+        <div class="pdf-tool-group zoom-tools"><button type="button" data-zoom-out aria-label="缩小 PDF">−</button><button type="button" data-zoom-fit>适合页宽</button><button type="button" data-zoom-in aria-label="放大 PDF">＋</button></div>
+        <div class="pdf-tool-group"><button type="button" data-fullscreen>全屏</button></div>
+      </div>
+      <div class="pdf-stage" tabindex="0"><div class="pdfViewer" data-pdf-viewer></div><p class="pdf-status" data-pdf-status>正在载入 PDF.js…</p></div>
+    </aside>
+  </main>
+  <footer class="page-footer">
+    <button type="button" data-prev disabled title="Alt+←">← <span class="nav-label">上一页</span></button>
+    <div class="page-position" aria-live="polite">第 — 页</div>
+    <button type="button" data-next disabled title="Alt+→"><span class="nav-label">下一页</span> →</button>
+  </footer>
+  <div class="footnote-popover" data-footnote-popover role="dialog" aria-label="脚注" aria-hidden="true"><div data-footnote-body></div><a href="#" data-footnote-jump>跳到对应脚注</a></div>
+  <script type="module" src="../reader-app.js"></script>
+</body>
+</html>
