@@ -1,0 +1,85 @@
+.prose {
+  font-family: var(--serif);
+  font-size: clamp(18px, 1.38vw, 23px);
+  line-height: 1.95;
+}
+.prose table {
+  margin: 1.5em auto;
+  max-width: 100%;
+}
+
+.prose hr {
+  margin: 1em auto;
+  text-align: center;
+  max-width: 80%;
+}
+
+.prose blockquote,
+.prose.src {
+  margin: 1.5em 0;
+  font-size: 0.75em;
+  line-height: 150%;
+}
+
+.prose blockquote p {
+  line-height: 150%;
+}
+
+.prose em {
+  text-emphasis: dot;
+  text-emphasis-position: under;
+  font-style: normal;
+}
+.prose h1,
+.prose h2,
+.prose h3,
+.prose h4,
+.prose h5,
+.prose h6
+{
+  font-family: var(--sans);
+  line-height: 2.0;
+  text-align: center;
+  margin: 1.6em auto .8em;
+}
+
+.prose h1 {
+  font-size: 1.7em;
+}
+
+.prose h2 {
+  font-size: 1.35em;
+}
+
+.prose h3 {
+  font-size: 1.12em;
+}
+
+.prose p {
+  margin: 0;
+  line-height: 200%;
+  text-indent: 2em;
+  text-align: justify;
+}
+
+.prose aside {
+  border-top: 1px solid var(--line);
+  font-size: .8em;
+  margin-top: 2.2em;
+  padding-top: 1em;
+}
+.prose aside p {
+  text-indent: 0;
+}
+.prose sup > a,
+.prose a > sup {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+@media (max-width: 900px) {
+  .prose {
+    font-size: 18px;
+    line-height: 1.9;
+  }
+}

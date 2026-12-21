@@ -1,21 +1,65 @@
-import { volumes } from "./contents.js";
-
-const bookBase = new URL("./book/", import.meta.url).pathname;
-const escapeHtml = (value) => String(value ?? "")
-  .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
-  .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const plainText = (html) => {
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  return (template.content.textContent || "").replace(/\s+/g, " ").trim();
+import { t, setupLanguage } from "./i18n.js";
+export const root = new URL("./", import.meta.url);
+const response = await fetch(new URL("mew-reader.json", root), { cache: "no-store" });
+const { title, volumes: entries, user, settings = {} } = await response.json();
+export { user, settings };
+export const volumes = Object.create(null);
+const theme = document.querySelector("[data-theme]");
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const mode = localStorage.getItem("portablePdfReader.theme") || settings.theme;
+  const dark = mode === "dark" || (mode !== "light" && systemDark.matches);
+  document.documentElement.classList.toggle("dark", dark);
+  theme.setAttribute("aria-pressed", String(dark));
+  theme.title = dark ? t("切换到浅色模式") : t("切换到深色模式");
+  theme.textContent = dark ? "☀" : "☾";
+}
+theme.onclick = () => {
+  localStorage.setItem("portablePdfReader.theme", document.documentElement.classList.contains("dark") ? "light" : "dark");
+  applyTheme();
 };
+systemDark.onchange = applyTheme;
+applyTheme();
 
-document.querySelector("[data-volume-cards]").innerHTML = Object.entries(volumes).map(([id, volume]) => {
-  const page = volume.pages[0];
-  const firstTitle = plainText(volume.toc?.[0]?.[0] || "");
-  return `<a class="volume-card" href="${bookBase}?v=${id}&p=${page}">
-    <span>${escapeHtml(volume.shortTitle)}</span>
-    <h2>${escapeHtml(volume.subtitle || volume.title)}</h2>
-    <p>${escapeHtml(firstTitle)} · ${volume.pages.length} 个文本页</p>
-  </a>`;
-}).join("");
+const natural = new Intl.Collator("en", { numeric: true });
+function pageRank(page) {
+  if (/^\d+$/.test(page)) return 4000;
+  const roman = page.normalize("NFKC").toUpperCase();
+  if (!/^M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/.test(roman)) return 4001;
+  const values = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  let total = 0;
+  for (let i = 0; i < roman.length; i++) {
+    const value = values[roman[i]];
+    total += value < values[roman[i + 1]] ? -value : value;
+  }
+  return total;
+}
+
+export function comparePages(a, b) {
+  return pageRank(a) - pageRank(b) || natural.compare(a, b);
+}
+
+const cards = document.querySelector("[data-volume-cards]");
+if (cards) setupLanguage();
+else {
+  const brand = document.querySelector(".brand");
+  brand.textContent = brand.title = title || t("PDF网页对照阅读器");
+}
+for (const book of entries) {
+  book.id = String(book.id);
+  book.pages = Object.keys(book.files).sort(comparePages);
+  if (!cards) for (const entry of book.toc || []) entry.page = String(entry.page);
+  volumes[book.id] = book;
+  if (!cards) continue;
+  const card = document.createElement("a");
+  card.className = "volume-card";
+  card.href = new URL("book/?v=" + encodeURIComponent(book.id) + "&p=" + book.pages[0], root);
+  const heading = document.createElement("span");
+  heading.textContent = book.shortTitle;
+  const title = document.createElement("h2");
+  title.textContent = book.subtitle || book.title;
+  const info = document.createElement("p");
+  info.textContent = [book.toc?.[0]?.title, t("{} 个文本页", book.pages.length)].filter(Boolean).join(" · ");
+  card.append(heading, title, info);
+  cards.append(card);
+}

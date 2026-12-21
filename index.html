@@ -3,22 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>马恩文集 · PDF.js 对照阅读</title>
-  <link rel="stylesheet" href="./base.css">
-  <link rel="stylesheet" href="./reader.css">
+  <title>PDF网页对照阅读器</title>
+  <link rel="stylesheet" href="./base.css?v=7">
+  <link rel="stylesheet" href="./reader.css?v=14">
 </head>
 <body class="spa-home pdf-home">
   <header class="site-header">
-    <a class="brand" href="./"><span class="brand-mark">M</span><span class="brand-label">马恩文集 · PDF.js 对照阅读</span></a>
-    <div class="page-context"><strong>文本与整卷 PDF 双向对照</strong><span>选择卷册开始阅读</span></div>
-    <div></div>
+    <a class="brand" href="./">PDF网页对照阅读器</a>
+    <button data-theme aria-label="切换深色模式">◐</button>
+    <div class="home-kicker">PDF.js Parallel Reader</div>
   </header>
   <main class="volume-home">
-    <div class="home-kicker">PDF.js Parallel Reader</div>
     <h1>选择卷册</h1>
-    <p class="home-lead">左侧读取逐页 HTML，右侧由 PDF.js 打开整卷扫描 PDF。两边按 PDF 页标签同步，滚动 PDF 也会切换对应文本页。</p>
+    <p class="home-lead">选择卷册阅读正文和批注。按需开启 PDF 对照，选取文字即可查看另一侧的对应片段。</p>
     <div class="volume-cards" data-volume-cards></div>
   </main>
-  <script type="module" src="./home.js"></script>
+  <script type="module" src="./home.js?v=5"></script>
 </body>
 </html>

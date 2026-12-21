@@ -3,45 +3,131 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>马恩文集 · PDF.js 阅读器</title>
+  <title>PDF网页对照阅读器</title>
   <link rel="stylesheet" href="../vendor/pdfjs/web/pdf_viewer.css">
-  <link rel="stylesheet" href="../base.css">
-  <link rel="stylesheet" href="../reader.css">
+  <link rel="stylesheet" href="../base.css?v=7">
+  <link rel="stylesheet" data-book-css media="not all">
+  <link rel="stylesheet" href="../reader.css?v=15">
 </head>
-<body class="spa-pdf-reader">
+<body class="spa-pdf-reader text-only">
   <header class="site-header">
-    <a class="brand" href="../"><span class="brand-mark">M</span><span class="brand-label">PDF.js 对照阅读</span></a>
-    <div class="page-context"><strong data-page-section>正在加载</strong><span data-page-context>HTML ↔ PDF</span></div>
-    <div class="header-actions">
-      <select class="header-select" data-volume-select aria-label="切换卷册"></select>
-      <form class="page-form" data-page-form aria-label="跳转文本页"><input data-page-input type="number" min="1" inputmode="numeric" aria-label="文本页码"><button type="submit">跳转</button></form>
-      <button class="icon-button" type="button" data-copy-citation>引用</button>
-      <button class="icon-button" type="button" data-open-toc aria-expanded="false">目录</button>
-    </div>
+    <a class="brand" href="../"></a>
+    <nav class="reading-nav" aria-label="阅读位置">
+      <button popovertarget="volumes" title="切换卷册"></button>
+      <div id="volumes" popover></div>
+      <button popovertarget="chapters" title="切换篇目"><span data-page-section>正在加载</span></button>
+      <div id="chapters" popover></div>
+    </nav>
+    <form id="jump" aria-label="跳转文本页" title="输入页码后按回车跳转">
+      <input data-page-input type="text" required autocomplete="off" spellcheck="false" autocapitalize="off" enterkeyhint="go" aria-label="文本页码">
+      <span data-page-total></span>
+    </form>
+    <button data-theme aria-label="切换深色模式">◐</button>
   </header>
-  <button class="toc-backdrop" type="button" data-close-toc aria-label="关闭目录"></button>
-  <aside class="toc-drawer" aria-label="卷册目录">
-    <div class="toc-header"><strong>目录</strong><button type="button" data-close-toc aria-label="关闭目录">×</button></div>
-    <ol class="toc-list"></ol>
-  </aside>
   <main class="pdf-reader-grid">
+    <input id="book-scroll" type="range" min="0" hidden aria-label="全书翻页" title="拖动选择页码，松开跳转">
     <article class="text-pane"><div class="prose"><p>正在读取文本页面……</p></div></article>
-    <div class="pane-splitter" role="separator" aria-orientation="vertical" aria-label="调整文本与 PDF 宽度" tabindex="0"></div>
-    <aside class="pdf-pane" aria-label="整卷扫描 PDF">
+    <div class="pane-splitter" role="separator" aria-orientation="vertical" aria-label="调整左右栏宽度" tabindex="0"></div>
+    <aside id="pdfFrame" class="pdf-pane" aria-label="整卷扫描 PDF">
+      <svg aria-hidden="true" width="0" height="0"><filter id="scanColorFilter" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR id="filterR" type="table" tableValues="0 1"/><feFuncG id="filterG" type="table" tableValues="0 1"/><feFuncB id="filterB" type="table" tableValues="0 1"/></feComponentTransfer></filter>
+      </svg>
       <div class="pdf-tools" role="toolbar" aria-label="PDF 工具">
-        <div class="pdf-tool-group"><button type="button" data-pdf-direction aria-pressed="false">左右翻页</button><button type="button" data-invert aria-pressed="false">反色</button></div>
-        <div class="pdf-tool-group zoom-tools"><button type="button" data-zoom-out aria-label="缩小 PDF">−</button><button type="button" data-zoom-fit>适合页宽</button><button type="button" data-zoom-in aria-label="放大 PDF">＋</button></div>
-        <div class="pdf-tool-group"><button type="button" data-fullscreen>全屏</button></div>
+        <div class="pdf-group">
+          <button id="direction" data-pdf-direction type="button">左右翻页</button>
+          <button id="settings" type="button">显示设置</button>
+        </div>
+        <div class="pdf-tools-end">
+          <div class="pdf-group pdf-zoom">
+            <button id="zoomOut" type="button" aria-label="缩小 PDF" title="缩小 PDF（Ctrl+−）">−</button>
+            <input id="zoomValue" type="text" inputmode="decimal" maxlength="8" value="页宽" aria-label="PDF 缩放比例" title="输入 25%–1000% 并按回车；输入“页宽”恢复适合页宽；PDF 区域支持 Ctrl+滚轮及 Ctrl+＋/−">
+            <button id="zoomIn" type="button" aria-label="放大 PDF" title="放大 PDF（Ctrl+＋）">＋</button>
+          </div>
+          <button data-fullscreen>全屏</button>
+        </div>
       </div>
-      <div class="pdf-stage" tabindex="0"><div class="pdfViewer" data-pdf-viewer></div><p class="pdf-status" data-pdf-status>正在载入 PDF.js…</p></div>
+      <div id="stage" class="pdf-stage" tabindex="0" lang="und">
+        <div id="viewer" data-pdf-viewer class="pdfViewer">
+        </div>
+        <p id="missing" class="pdf-status" data-pdf-status>正在载入 PDF…</p>
+      </div>
+      <dialog id="settingsDialog">
+        <form method="dialog">
+          <header><strong>扫描件显示设置</strong>
+            <button value="close" aria-label="关闭">×</button>
+          </header>
+          <label>亮度 <output id="brightnessValue"></output>
+          <input id="brightness" type="range" min="50" max="160"></label>
+          <label>背景色 <input id="paper" type="color"></label>
+          <label>文字色 <input id="ink" type="color"></label>
+          <label class="toggle">
+          <input id="invert" type="checkbox">反色</label>
+          <footer>
+            <button id="reset" type="button">恢复默认</button>
+            <button value="close">完成</button>
+          </footer>
+        </form>
+      </dialog>
+    </aside>
+    <aside id="notes" aria-label="本页批注" hidden>
+      <header><button type="button" data-back hidden>‹ 返回</button><strong>本页批注</strong><span data-count></span><button data-close aria-label="关闭批注">×</button></header>
+      <output aria-live="polite"></output>
+      <form hidden>
+        <button type="button" data-sentence>扩展到整句</button>
+        <blockquote></blockquote>
+        <div class="note-format">
+          <button type="button" data-mark="**" title="粗体 (Ctrl+B)" aria-label="粗体"><strong>B</strong></button>
+          <button type="button" data-mark="*" title="斜体 (Ctrl+I)" aria-label="斜体"><em>I</em></button>
+        </div>
+        <textarea name="text" placeholder="写下想法，留空仅高亮" aria-label="笔记"></textarea>
+        <div class="palette">
+          <input type="radio" name="color" value="gold" aria-label="金黄" checked>
+          <input type="radio" name="color" value="rose" aria-label="粉红">
+          <input type="radio" name="color" value="mint" aria-label="薄荷绿">
+          <input type="radio" name="color" value="blue" aria-label="天蓝">
+          <div class="note-actions">
+            <button type="button" data-delete>删除</button>
+            <button type="button" data-cancel>取消</button>
+            <button type="submit">保存</button>
+          </div>
+        </div>
+      </form>
+      <div class="note-list" data-empty="选取正文后点「新增笔记」"></div>
     </aside>
   </main>
+  <div id="selectionMenu" role="group" aria-label="选文操作" hidden>
+    <button data-copy>复制内容</button>
+    <button data-show-pdf>PDF 显示</button>
+    <button data-add-note>新增笔记</button>
+  </div>
+  <div id="note-tip" role="dialog" aria-label="笔记预览" hidden></div>
   <footer class="page-footer">
-    <button type="button" data-prev disabled title="Alt+←">← <span class="nav-label">上一页</span></button>
-    <div class="page-position" aria-live="polite">第 — 页</div>
-    <button type="button" data-next disabled title="Alt+→"><span class="nav-label">下一页</span> →</button>
+    <button data-prev disabled aria-label="上一页" title="上一页 (Alt+←)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3 7 12l9 9"/></svg>
+    </button>
+    <button data-notes aria-expanded="false" hidden aria-label="批注" title="批注">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 3h14q3 0 3 3v9q0 3-3 3h-6l-6 4v-4H5q-3 0-3-3V6q0-3 3-3Z"/></svg>
+      <span></span>
+    </button>
+    <button data-reader-fullscreen aria-label="全屏阅读" title="全屏阅读">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/>
+        <path d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/>
+      </svg>
+    </button>
+    <button data-text aria-pressed="true" aria-label="正文" title="正文">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 10h18M3 15h18M3 20h11"/></svg>
+    </button>
+    <button data-copy-citation aria-label="复制引用" title="复制引用">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10 4Q2 5 2 14v3q0 3 3 3h3q3 0 3-3v-3q0-3-3-3H6q0-3 4-4ZM21 4q-8 1-8 10v3q0 3 3 3h3q3 0 3-3v-3q0-3-3-3h-2q0-3 4-4Z"/></svg>
+    </button>
+    <button data-toggle-pdf hidden aria-pressed="false" aria-label="PDF 扫描件" title="PDF 扫描件">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H4v20h16V8Zm0 0v6h6M8 12h8m-8 5h6"/></svg>
+    </button>
+    <button data-next disabled aria-label="下一页" title="下一页 (Alt+→)">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3 9 9-9 9"/></svg>
+    </button>
   </footer>
   <div class="footnote-popover" data-footnote-popover role="dialog" aria-label="脚注" aria-hidden="true"><div data-footnote-body></div><a href="#" data-footnote-jump>跳到对应脚注</a></div>
-  <script type="module" src="../reader-app.js"></script>
+  <script type="module" src="../reader-app.js?v=7"></script>
 </body>
 </html>

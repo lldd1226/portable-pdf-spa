@@ -4,3 +4,9 @@ __pycache__/
 temp/
 tmp/
 useaicoding.py
+/6/
+/7/
+/pdf/*.pdf
+/dist/
+/notes/local/
+/notes/*/*/*.tmp
