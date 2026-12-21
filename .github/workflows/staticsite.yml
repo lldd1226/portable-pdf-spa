@@ -33,7 +33,7 @@ jobs:
           python-version: '3.13'  # 可指定具体版本，或用 '3.x' 表示最新稳定版
       - name : Generate static sites
         run: 
-           python server.py --export --no-pdf
+           python server.py -c MEW_DIETZ_html/.mew-reader.json --export --no-pdf
       - name: 上传构建产物（供后续部署使用）
         uses: actions/upload-pages-artifact@v3
         with:
