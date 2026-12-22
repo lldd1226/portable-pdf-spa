@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { user, root } from "./home.js?v=7";
+import { user, root, volumes } from "./home.js?v=7";
 import { copyText } from "./reader-ui.js?v=13";
 import { rectAtPoint, rangeContent } from "./document.js?v=4";
 
@@ -346,18 +346,57 @@ function render() {
   return entries;
 }
 
+const otherNotes = new Map();
+const refreshInterval = 5 * 60 * 1000;
+let refreshAt = user ? Date.now() + refreshInterval : Infinity;
+let refreshing;
+
+async function readJSON(href) {
+  const response = await fetch(href, { cache: "no-store" });
+  if (!response.ok) throw Error(t("批注读取失败，请刷新。"));
+  return response.json();
+}
+
+async function refreshNotes() {
+  try {
+    const data = await readJSON(new URL("mew-reader.json", root));
+    for (const { id, notes } of data.volumes) {
+      if (volumes[id]) volumes[id].notes = notes;
+    }
+    otherNotes.clear();
+    refreshAt = Date.now() + refreshInterval;
+  } finally {
+    refreshing = null;
+  }
+}
+
+function readNotes(owner) {
+  const href = url(owner).href;
+  if (otherNotes.has(href)) return otherNotes.get(href);
+  const request = readJSON(href).then(notes => [owner, notes]);
+  if (owner !== user) {
+    otherNotes.set(href, request);
+    request.catch(() => {
+      if (otherNotes.get(href) === request) otherNotes.delete(href);
+    });
+  }
+  return request;
+}
+
 export async function loadNotes(book, page, model, matchText, citation) {
   const all = Boolean(current?.all && wide.matches && document.body.classList.contains("text-only"));
-  if (current?.model === model && !status.textContent) return edit(null, null, { all });
+  const expired = Date.now() >= refreshAt;
+  if (!expired && current?.model === model && !status.textContent) return edit(null, null, { all });
   const context = current = { book, page, model, matchText, citation, groups: new Map(), marks: current?.marks || [] };
   edit(null, null, { all, refresh: true });
-  if (!book.notes[page]?.length) return;
   try {
-    const groups = await Promise.all(book.notes[page].map(async owner => {
-      const response = await fetch(url(owner), { cache: "no-store" });
-      if (!response.ok) throw Error(t("批注读取失败，请刷新。"));
-      return [owner, await response.json()];
-    }));
+    if (expired) {
+      refreshing ??= refreshNotes();
+      await refreshing;
+      if (current !== context) return;
+    }
+    if (!book.notes[page]?.length) return;
+    const groups = await Promise.all(book.notes[page].map(readNotes));
     if (current !== context) return;
     const id = new URLSearchParams(location.search).get("note");
     if (id && panel.hidden) toggle.click();
