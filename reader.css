@@ -547,7 +547,7 @@ html:not(:fullscreen) [data-reader-fullscreen] path:last-child { display: none; 
   }
 
   .pdf-reader-grid > .text-pane {
-    border-bottom: 5px solid #c7c0b3;
+    body:not(.text-only) & { border-bottom: 5px solid #c7c0b3; }
     height: auto;
     padding-block: 34px 56px;
   }
