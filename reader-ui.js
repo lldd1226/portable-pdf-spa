@@ -197,13 +197,11 @@ export class ReaderUI {
 
   renderPage(view) {
     const { pages, index } = view;
-    const lastPage = pages.at(-1);
+    const lastPage = view.lastPage || pages.at(-1);
     const section = $("[data-page-section]");
     section.textContent = section.title = view.section;
     $(".reading-nav :popover-open")?.hidePopover();
     const input = $("[data-page-input]");
-    input.defaultValue = view.page;
-    input.style.width = Math.min(14, Math.max(5, view.page.length + 1)) + "ch";
     $("[data-page-total]").textContent = `/ ${lastPage}`;
     input.setAttribute("aria-label", t("文本页码，最大页码 {}", lastPage));
     $(".site-header").style.setProperty("--progress", 100 * (index + 1) / pages.length + "%");
@@ -220,9 +218,16 @@ export class ReaderUI {
     };
     bar.oninput();
     bar.onchange = () => this.actions.page(bar.valueAsNumber);
-    $("[data-copy-citation]").dataset.citation = view.citation;
     $(".text-pane").style.removeProperty("--end-space");
     this.closeFootnote();
+  }
+
+  renderNumber(page, citation) {
+    const input = $("[data-page-input]");
+    input.defaultValue = page;
+    if (document.activeElement !== input) input.value = page;
+    input.style.width = Math.min(14, Math.max(5, page.length + 1)) + "ch";
+    $("[data-copy-citation]").dataset.citation = citation;
   }
 
   showError(message) {

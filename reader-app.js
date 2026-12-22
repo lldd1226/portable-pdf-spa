@@ -2,7 +2,7 @@ import { t, setupLanguage } from "./i18n.js";
 import { comparePages, user, volumes, root as ROOT } from "./home.js?v=5";
 import { DocumentModel, rectAtPoint } from "./document.js";
 import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=5";
-import { ReaderUI } from "./reader-ui.js?v=5";
+import { ReaderUI } from "./reader-ui.js?v=6";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
 const sourcePages = new Map();
@@ -79,12 +79,27 @@ async function loadPage(volume, index) {
   node.lang = lang || "zh-CN";
   node.dataset.page = page;
   node.append(...doc.body.childNodes);
-  const link = document.createElement("a");
-  link.className = "page-link";
-  link.href = pageHref(volume.id, page);
-  link.setAttribute("aria-label", pageText);
-  node.prepend(link);
-  return { node, page, index, title: doc.title || volume.shortTitle + pageText, prefix, suffix, pageText };
+  const anchors = [];
+  function mark(link, number) {
+    link.classList.add("page-link");
+    link.dataset.page = number;
+    link.href = pageHref(volume.id, number);
+    link.setAttribute("aria-label", prefix + number + suffix);
+  }
+  for (const link of node.querySelectorAll('a[id^="s" i]')) {
+    const match = /^s(?:.+?-p?)?(\d+)$/i.exec(link.id);
+    if (!match || link.closest("aside") || link.hasAttribute("href")) continue;
+    const number = String(Number(match[1]));
+    if (number === page) continue;
+    mark(link, number);
+    link.classList.add("inline-page");
+    anchors.push(link);
+  }
+  if (index === volume.pages.length - 1 && anchors.length) volume.lastNumber = anchors.at(-1).dataset.page;
+  const boundary = document.createElement("a");
+  mark(boundary, page);
+  node.prepend(boundary);
+  return { node, page, index, anchors, title: doc.title || volume.shortTitle + pageText, prefix, suffix };
 }
 
 function parseRoute() {
@@ -104,8 +119,8 @@ function pageIndex(pages, requested) {
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i];
     if (!/^\d+$/.test(page)) continue;
-    if (best < 0 || Math.abs(page - requested) < Math.abs(pages[best] - requested)) best = i;
-    if (+page >= +requested) break;
+    if (+page > +requested) return best < 0 ? i : best;
+    best = i;
   }
   return best;
 }
@@ -180,6 +195,12 @@ async function fillPages(volume, index, request) {
   positionPage(offset);
 }
 
+function showNumber(item, number) {
+  state.number = number;
+  const label = item.prefix + number + item.suffix;
+  ui.renderNumber(number, citation(volumes[state.volume], number, label));
+}
+
 async function navigate(targetVolume, targetPage, { replace = false, fromPdf = false, fromHistory = false, scroll = false, preview } = {}) {
   const volume = volumes[targetVolume];
   if (!volume) return navigate(Object.keys(volumes)[0], null, { replace: true });
@@ -192,6 +213,12 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
     const cached = !volumeChanged && visiblePage(index);
     const pageDoc = cached || preview || await loadPage(volume, index);
     if (request !== state.request) return false;
+    const requested = typeof targetPage === "string" && /^\d+$/.test(targetPage) ? String(+targetPage) : page;
+    const anchor = pageDoc.anchors.find(link => link.dataset.page === requested);
+    // Without a printed page marker, retain nearest-file navigation.
+    if (!anchor && volume.pages[index + 1] - requested < requested - page) {
+      return navigate(targetVolume, index + 1, { replace, fromHistory });
+    }
     if (!cached) {
       visible = [pageDoc];
       prose.replaceChildren(pageDoc.node);
@@ -227,25 +254,26 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
     ui.renderPage({
       ...pageDoc,
       section: chapter?.title || pageDoc.title,
-      pages: volume.pages,
-      citation: citation(volume, page, pageDoc.pageText)
+      lastPage: volume.lastNumber,
+      pages: volume.pages
     });
+    showNumber(pageDoc, anchor ? requested : page);
     state.model?.bindPdf();
     state.model = new DocumentModel(state.active);
     const label = n => (volume.pageLabel || "{page}").replace("{page}", n);
     const next = volume.pages[index + 1];
     ui.pdfSyncGroup = { startLabel: label(page), endLabel: next ? label(next) : null };
-    if (volumeChanged) ui.configurePdf(volume.pdf && new URL(volume.pdf, ROOT).href);
+    if (volumeChanged) ui.configurePdf(volume.pdf && new URL(volume.pdf, ROOT).href, !!anchor);
     else {
-      if (!fromPdf) ui.keepTextPosition = scroll;
+      if (!fromPdf) ui.keepTextPosition = scroll || !!anchor;
       ui.bindPdfGroup(!fromPdf);
     }
     loadNotes(volume, page, state.model, () => { ui.keepTextPosition = true; });
     if (scroll) pageTop = state.active.offsetTop - prose.offsetTop;
-    else positionPage(0);
+    else positionPage(anchor ? anchor.getBoundingClientRect().top - pageDoc.node.getBoundingClientRect().top : 0);
     fillPages(volume, index, request);
     document.title = `${pageDoc.title} · ${volume.shortTitle} ${t("PDF.js 对照阅读")}`;
-    if (!fromHistory) history[replace ? "replaceState" : "pushState"](null, "", pageHref(targetVolume, page));
+    if (!fromHistory) history[replace ? "replaceState" : "pushState"](null, "", pageHref(targetVolume, state.number));
     return true;
   } catch (error) {
     if (request === state.request) {
@@ -264,7 +292,16 @@ pane.addEventListener("scroll", () => {
   const end = visible.at(-1).page === volumes[state.volume].pages.at(-1) &&
     pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
   const item = end ? visible.at(-1) : visible.findLast(item => item.node.offsetTop <= y);
-  if (item && item.index !== state.index) navigate(state.volume, item.index, { scroll: true, replace: true });
+  if (!item) return;
+  if (item.index !== state.index) navigate(state.volume, item.index, { scroll: true, replace: true });
+  if (item.index !== state.index || !item.anchors.length) return;
+  const top = prose.getBoundingClientRect().top + pane.scrollTop + 2;
+  const marker = item.anchors.findLast(link => end || link.getBoundingClientRect().top <= top);
+  const number = marker?.dataset.page || item.page;
+  if (number !== state.number) {
+    showNumber(item, number);
+    history.replaceState(null, "", pageHref(state.volume, number));
+  }
 });
 
 async function footnotePage(link, selector) {
@@ -355,7 +392,7 @@ prose.addEventListener("click", event => {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     if (!link.matches(".page-link")) return ui.handleTextClick(event, link);
     event.preventDefault();
-    return navigate(state.volume, link.parentElement.dataset.page);
+    return navigate(state.volume, link.dataset.page);
   }
   previewAt(event, true);
   const selection = getSelection();
@@ -421,7 +458,7 @@ setupLanguage(canCloseNotes);
 
 window.addEventListener("popstate", () => {
   const route = parseRoute();
-  if (route.volume === state.volume && route.page === state.page) return;
+  if (route.volume === state.volume && route.page === state.number) return;
   navigate(route.volume, route.page, { fromHistory: true });
 });
 

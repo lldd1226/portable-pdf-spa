@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 PDFJS = "node_modules/pdfjs-dist"
 APP = ("index.html", "book/index.html", "book/default.css", "base.css", "reader.css", "home.js", "i18n.js",
        "reader-app.js", "reader-ui.js", "document.js", "notes.js",
-       "pdfdiff/pdf-selection-diff.js")
+       "pdfdiff/pdf-selection-diff.js", "pdfdiff/pdf-connection.js")
 BOOK = ROOT
 NOTES = ROOT / "notes"
 

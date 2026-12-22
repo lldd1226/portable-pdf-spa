@@ -96,7 +96,7 @@ function addFolder(name, base = root, pages, pattern) {
 }
 
 ["index.html", "book/index.html", "book/default.css", "base.css", "reader.css", "home.js", "i18n.js", "reader-app.js",
-  "reader-ui.js", "document.js", "notes.js", "pdfdiff/pdf-selection-diff.js"].forEach(name => add(name));
+  "reader-ui.js", "document.js", "notes.js", "pdfdiff/pdf-selection-diff.js", "pdfdiff/pdf-connection.js"].forEach(name => add(name));
 add(pdfjs + "LICENSE");
 add(pdfjs + "web/pdf_viewer.css");
 if (!settings.disablePdf) {
