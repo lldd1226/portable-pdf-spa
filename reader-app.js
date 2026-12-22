@@ -1,8 +1,8 @@
 import { t, setupLanguage } from "./i18n.js";
-import { comparePages, user, volumes, root as ROOT } from "./home.js?v=5";
-import { DocumentModel, rectAtPoint } from "./document.js";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=5";
-import { ReaderUI } from "./reader-ui.js?v=7";
+import { user, volumes, root as ROOT } from "./home.js?v=5";
+import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=2";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=9";
+import { ReaderUI, copyText } from "./reader-ui.js?v=10";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
 const sourcePages = new Map();
@@ -11,11 +11,11 @@ for (const volume of Object.values(volumes)) {
     sourcePages.set(new URL(volume.files[page], ROOT).pathname, { volume, index });
   }
 }
-const state = { volume: null, page: null, request: 0 };
+const state = { volume: null, active: null, request: 0 };
 const ui = new ReaderUI({
   volume: id => navigate(id),
   page: page => navigate(state.volume, page),
-  adjacent: direction => navigate(state.volume, state.index + direction),
+  adjacent: direction => state.active && navigate(state.volume, state.active.index + direction),
   beforePdfOpen: canCloseNotes,
   pdfToggle: syncPanes,
   pdfGroup: (...args) => state.model?.bindPdf(...args),
@@ -23,7 +23,7 @@ const ui = new ReaderUI({
   pdfPage(pageNumber) {
     const volume = volumes[state.volume];
     const page = htmlPageForPdf(volume, ui.pdfLabels, pageNumber);
-    if (page != null && page !== state.page) navigate(state.volume, page, { fromPdf: true });
+    if (page != null && page !== state.active.page) navigate(state.volume, page, { fromPdf: true });
   },
   footnotePage,
   footnote(block) {
@@ -73,7 +73,6 @@ async function loadPage(volume, index) {
   const language = lang.trim().toLowerCase().split("-")[0];
   const prefix = language === "de" ? "S. " : language === "ru" ? "стр. " : language === "zh" ? "第" : "p. ";
   const suffix = language === "zh" ? "页" : "";
-  const pageText = prefix + page + suffix;
   const node = document.createElement("section");
   node.className = "text-page";
   node.lang = lang || "zh-CN";
@@ -99,12 +98,13 @@ async function loadPage(volume, index) {
   const boundary = document.createElement("a");
   mark(boundary, page);
   node.prepend(boundary);
-  return { node, page, index, anchors, title: doc.title || volume.shortTitle + pageText, prefix, suffix };
+  const title = doc.title || volume.shortTitle + prefix + page + suffix;
+  return { node, page, index, anchors, title, prefix, suffix };
 }
 
 function parseRoute() {
   const params = new URLSearchParams(location.search);
-  return { volume: params.get("v"), page: params.get("p") };
+  return { volume: params.get("v"), page: params.get("p"), note: params.has("note") };
 }
 
 function pageIndex(pages, requested) {
@@ -137,12 +137,17 @@ function htmlPageForPdf(volume, labels, pageNumber) {
   return null;
 }
 
-function citation(volume, page, pageText) {
+function citation(volume, page, { prefix, suffix }) {
   const c = volume.citation || {};
-  pageText = c.pageParam?.replace("${page}", page) || pageText;
-  const publisher = [c.place, c.publisher].filter(Boolean).join(": ");
+  const zh = prefix === "第";
+  const label = c.pageParam?.replace("${page}", page) || prefix + page + suffix;
+  const publisher = [c.place, c.publisher].filter(Boolean).join(zh ? "：" : ": ");
   const name = c.volume || volume.volume || (c.title && volume.shortTitle);
-  return [c.prefix, c.title || volume.title, name, publisher, c.year, pageText].filter(Boolean).join(", ");
+  const title = c.title || volume.title;
+  const year = zh && /^\d{4}$/.test(c.year) ? c.year + "年" : c.year;
+  const parts = zh ? [c.prefix, title + (name || ""), publisher, year] : [c.prefix, title, name, publisher, year];
+  const separator = zh ? "，" : ", ";
+  return [parts.filter(Boolean).join(separator) + separator, label, zh ? "。" : "."];
 }
 
 function pageHref(volume, page) {
@@ -154,28 +159,28 @@ const stage = document.querySelector(".pdf-stage");
 const prose = document.querySelector(".prose");
 let visible = [];
 
-function visiblePage(index) {
-  return visible.length ? visible[index - visible[0].index] : undefined;
+function visiblePage(volume, index) {
+  if (volume.id === state.volume && visible.length) return visible[index - visible[0].index];
 }
 let lastScroll = 0;
 let pageTop = 0;
 
 // Keep the offset within the active page when preceding content reflows.
 function positionPage(offset) {
-  pageTop = state.active.offsetTop - prose.offsetTop;
+  pageTop = state.active.node.offsetTop - prose.offsetTop;
   pane.scrollTop = pageTop + offset;
   lastScroll = pane.scrollTop;
 }
 
 new ResizeObserver(() => {
-  if (pane.hidden || !state.active) return;
-  if (state.active.offsetTop - prose.offsetTop !== pageTop) positionPage(lastScroll - pageTop);
+  if (pane.hidden || !visible.length) return;
+  if (state.active.node.offsetTop - prose.offsetTop !== pageTop) positionPage(lastScroll - pageTop);
 }).observe(prose);
 
 async function fillPages(volume, index, request) {
   const start = Math.max(0, index - 2);
   const nearby = await Promise.all(volume.pages.slice(start, index + 3).map((_, i) =>
-    visiblePage(start + i) || loadPage(volume, start + i).catch(error => {
+    visiblePage(volume, start + i) || loadPage(volume, start + i).catch(error => {
       console.warn(error);
       return null;
     })));
@@ -195,10 +200,9 @@ async function fillPages(volume, index, request) {
   positionPage(offset);
 }
 
-function showNumber(item, number) {
+function showNumber(number) {
   state.number = number;
-  const label = item.prefix + number + item.suffix;
-  ui.renderNumber(number, citation(volumes[state.volume], number, label));
+  ui.renderNumber(number, citation(volumes[state.volume], number, state.active).join(""));
 }
 
 async function navigate(targetVolume, targetPage, { replace = false, fromPdf = false, fromHistory = false, scroll = false, preview } = {}) {
@@ -210,7 +214,7 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
   if (page == null || !canCloseNotes({ scroll })) return false;
   const request = ++state.request;
   try {
-    const cached = !volumeChanged && visiblePage(index);
+    const cached = visiblePage(volume, index);
     const pageDoc = cached || preview || await loadPage(volume, index);
     if (request !== state.request) return false;
     const requested = typeof targetPage === "string" && /^\d+$/.test(targetPage) ? String(+targetPage) : page;
@@ -223,19 +227,19 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
       visible = [pageDoc];
       prose.replaceChildren(pageDoc.node);
     }
-    state.active?.removeAttribute("aria-current");
-    state.active = pageDoc.node;
-    state.active.setAttribute("aria-current", "page");
-    state.volume = volume.id;
-    state.page = page;
-    state.index = index;
-    const entries = volume.toc || [];
-    let chapter = entries[0];
-    for (const entry of entries) {
-      if (comparePages(entry.page, page) > 0) break;
-      chapter = entry;
-    }
+    if (pageDoc !== state.active) {
+      state.active?.node.removeAttribute("aria-current");
+      state.active = pageDoc;
+      pageDoc.node.setAttribute("aria-current", "page");
+      prose.lang = pageDoc.node.lang;
+      state.model?.bindPdf();
+      state.model = new DocumentModel(pageDoc.node);
+      const label = n => (volume.pageLabel || "{page}").replace("{page}", n);
+      const next = volume.pages[index + 1];
+      ui.pdfSyncGroup = { startLabel: label(page), endLabel: next ? label(next) : null };
+    } else state.model.clear();
     if (volumeChanged) {
+      state.volume = volume.id;
       const css = volume.css || "book/default.css";
       const link = document.querySelector("link[data-book-css]");
       const href = new URL(css.split("/").map(encodeURIComponent).join("/"), ROOT).href;
@@ -249,27 +253,18 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
       }
       ui.renderVolumes(volumes, targetVolume);
     }
-    ui.renderToc(entries, chapter, pageDoc);
-    prose.lang = pageDoc.node.lang;
-    ui.renderPage({
-      ...pageDoc,
-      section: chapter?.title || pageDoc.title,
-      lastPage: volume.lastNumber,
-      pages: volume.pages
-    });
-    showNumber(pageDoc, anchor ? requested : page);
-    state.model?.bindPdf();
-    state.model = new DocumentModel(state.active);
-    const label = n => (volume.pageLabel || "{page}").replace("{page}", n);
-    const next = volume.pages[index + 1];
-    ui.pdfSyncGroup = { startLabel: label(page), endLabel: next ? label(next) : null };
+    ui.renderPage(volume, pageDoc);
+    showNumber(anchor ? requested : page);
     if (volumeChanged) ui.configurePdf(volume.pdf && new URL(volume.pdf, ROOT).href, !!anchor);
     else {
       if (!fromPdf) ui.keepTextPosition = scroll || !!anchor;
       ui.bindPdfGroup(!fromPdf);
     }
-    loadNotes(volume, page, state.model, () => { ui.keepTextPosition = true; });
-    if (scroll) pageTop = state.active.offsetTop - prose.offsetTop;
+    loadNotes(volume, page, state.model, selectText, range => {
+      const marker = range && pageDoc.anchors.findLast(link => range.comparePoint(link, 0) < 0);
+      return citation(volume, marker?.dataset.page || page, pageDoc);
+    });
+    if (scroll) pageTop = pageDoc.node.offsetTop - prose.offsetTop;
     else positionPage(anchor ? anchor.getBoundingClientRect().top - pageDoc.node.getBoundingClientRect().top : 0);
     fillPages(volume, index, request);
     document.title = `${pageDoc.title} · ${volume.shortTitle} ${t("PDF.js 对照阅读")}`;
@@ -278,11 +273,16 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
   } catch (error) {
     if (request === state.request) {
       visible = [];
-      state.active = null;
       ui.showError(error.message);
     }
     return false;
   }
+}
+
+function activatePage(item) {
+  if (!item) return false;
+  if (item !== state.active) navigate(state.volume, item.index, { scroll: true, replace: true });
+  return item === state.active;
 }
 
 pane.addEventListener("scroll", () => {
@@ -292,14 +292,12 @@ pane.addEventListener("scroll", () => {
   const end = visible.at(-1).page === volumes[state.volume].pages.at(-1) &&
     pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
   const item = end ? visible.at(-1) : visible.findLast(item => item.node.offsetTop <= y);
-  if (!item) return;
-  if (item.index !== state.index) navigate(state.volume, item.index, { scroll: true, replace: true });
-  if (item.index !== state.index || !item.anchors.length) return;
+  if (!activatePage(item) || !item.anchors.length) return;
   const top = prose.getBoundingClientRect().top + pane.scrollTop + 2;
   const marker = item.anchors.findLast(link => end || link.getBoundingClientRect().top <= top);
   const number = marker?.dataset.page || item.page;
   if (number !== state.number) {
-    showNumber(item, number);
+    showNumber(number);
     history.replaceState(null, "", pageHref(state.volume, number));
   }
 });
@@ -308,22 +306,18 @@ async function footnotePage(link, selector) {
   const entry = sourcePages.get(link.pathname);
   if (!entry) return { node: (await loadSource(link.href)).body };
   const { volume, index } = entry;
-  const cached = volume.id === state.volume && visiblePage(index);
-  const preview = cached || await loadPage(volume, index);
+  const preview = visiblePage(volume, index) || await loadPage(volume, index);
   async function jump() {
     if (await navigate(volume.id, index, { preview })) {
-      state.active.querySelector(selector)?.scrollIntoView({ block: "center" });
+      state.active.node.querySelector(selector)?.scrollIntoView({ block: "center" });
     }
   }
   return { node: preview.node, jump };
 }
 
 function selectText(range) {
-  const node = range.commonAncestorContainer;
-  const item = visible.find(item => item.node.contains(node));
-  if (!item) return;
-  if (item.index !== state.index) navigate(state.volume, item.index, { scroll: true, replace: true });
-  if (item.index !== state.index) return;
+  const item = visible.find(item => item.node.contains(range.commonAncestorContainer));
+  if (!activatePage(item)) return;
   ui.keepTextPosition = true;
   return state.model.select(range);
 }
@@ -341,14 +335,19 @@ function hideMenu() {
   menu.hidden = true;
 }
 menu.onmousedown = event => event.preventDefault();
-menu.onclick = async event => {
+menu.onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;
-  const text = getSelection().toString();
   hideMenu();
   if (button === copy) {
-    try { await navigator.clipboard.writeText(text); }
-    catch { window.prompt(t("复制内容"), text); }
+    const selection = getSelection();
+    if (selection.isCollapsed) return;
+    const text = selection.toString();
+    let range = selection.getRangeAt(0);
+    if (stage.contains(range.commonAncestorContainer) && anchor?.quote === text.trim()) {
+      range = state.model.html.range(anchor.start, anchor.start + anchor.quote.length) || range;
+    }
+    return copyText(button, text, rangeContent(range).html);
   } else if (button === pdf) {
     if (!ui.pdfOpen) document.querySelector("[data-toggle-pdf]").click();
     if (!ui.pdfOpen) return;
@@ -463,4 +462,4 @@ window.addEventListener("popstate", () => {
 });
 
 const initial = parseRoute();
-navigate(initial.volume, initial.page, { replace: true });
+navigate(initial.volume, initial.page, { replace: true, fromHistory: initial.note });

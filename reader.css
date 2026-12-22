@@ -703,7 +703,6 @@ html:not(:fullscreen) [data-reader-fullscreen] path:last-child { display: none; 
 #notes header { position: sticky; top: -16px; background: var(--paper); padding: 8px 0; }
 #notes [data-count], .palette input:last-of-type { margin-right: auto; }
 #notes [data-count] { font-size: 12px; padding: 2px 7px; border-radius: 12px; background: var(--chrome); }
-#notes [data-close] { margin-left: auto; font-size: 20px; line-height: 1; }
 #notes button {
   background: transparent;
   border: none;
@@ -713,6 +712,40 @@ html:not(:fullscreen) [data-reader-fullscreen] path:last-child { display: none; 
   cursor: pointer;
 }
 #notes button:hover { background: var(--chrome); }
+#notes [data-close] { margin-left: auto; padding: 0; width: 32px; height: 32px; color: var(--muted); font-size: 22px; line-height: 1; }
+.note-copy {
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  padding: 3px;
+  background: var(--chrome);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.note-copy:has([data-share][hidden]) { display: none; }
+.note-copy span { padding-inline: 8px; color: var(--muted); }
+#notes .note-copy button {
+  flex: auto;
+  position: relative;
+  padding: 7px 4px;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+#notes .note-copy button:is(:hover, :focus-visible, .copied) {
+  color: var(--red-dark);
+  background: var(--paper);
+  box-shadow: 0 1px 3px #30231318;
+}
+#notes .note-copy .copied::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: inherit;
+  border-radius: inherit;
+}
 #notes button[type=submit] { color: white; background: var(--red); }
 #notes output, .note-list small { display: block; color: var(--muted); font-size: 13px; }
 #notes output:empty + form[hidden] + .note-list:empty::before {
@@ -778,7 +811,18 @@ html:not(:fullscreen) [data-reader-fullscreen] path:last-child { display: none; 
   border-radius: 50%;
   background: var(--swatch);
 }
-#note-tip div + div { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#note-tip button[data-color] {
+  margin: 0;
+  width: 100%;
+  text-align: left;
+  white-space: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+#note-tip button[data-color]:hover { background: var(--chrome); }
+#note-tip button + button[data-color] { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 #notes .note-list button {
   display: block;
   width: 100%;

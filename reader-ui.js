@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { settings } from "./home.js?v=5";
+import { comparePages, settings } from "./home.js?v=5";
 
 const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 const defaults = {
@@ -16,7 +16,29 @@ const PDF_DIRECTION_KEY = "portablePdfReader.horizontal";
 const PDF_INVERT_KEY = "portablePdfReader.inverted";
 const SPLIT_KEY = "portablePdfReader.textPercent";
 
-const $ = (selector, root = document) => root.querySelector(selector);
+const $ = selector => document.querySelector(selector);
+const input = $("[data-page-input]");
+const bar = $("#book-scroll");
+const pane = $(".text-pane");
+const stage = $(".pdf-stage");
+const popover = $("[data-footnote-popover]");
+const pdfBase = new URL("./vendor/pdfjs/", import.meta.url).href;
+
+export async function copyText(button, text, content) {
+  try {
+    if (content && window.ClipboardItem && navigator.clipboard?.write) {
+      const item = new ClipboardItem({
+        "text/plain": new Blob([text], { type: "text/plain" }),
+        "text/html": new Blob([content.innerHTML], { type: "text/html" })
+      });
+      await navigator.clipboard.write([item]).catch(() => navigator.clipboard.writeText(text));
+    } else await navigator.clipboard.writeText(text);
+    button.classList.add("copied");
+    setTimeout(() => button.classList.remove("copied"), 1200);
+  } catch {
+    window.prompt(button.getAttribute("aria-label") || button.textContent.trim() || t("复制本页引用"), text);
+  }
+}
 
 export class ReaderUI {
   constructor(actions) {
@@ -34,22 +56,23 @@ export class ReaderUI {
       if (item.dataset.volume) this.actions.volume(item.dataset.volume);
       else this.actions.page(item.dataset.page);
     });
-    const input = $("[data-page-input]");
     input.onblur = () => { input.value = input.defaultValue; };
     input.onkeydown = event => {
       if (event.key === "Escape") input.blur();
     };
     input.onfocus = () => input.select();
+    bar.onchange = () => this.actions.page(bar.valueAsNumber);
     $("#jump").onsubmit = event => {
       event.preventDefault();
       const page = input.value.trim();
       input.blur();
       this.actions.page(page);
     };
-    $("[data-prev]").addEventListener("click", () => this.actions.adjacent(-1));
-    $("[data-next]").addEventListener("click", () => this.actions.adjacent(1));
-    $("[data-copy-citation]").addEventListener("click", () => this.copyCitation());
-    $("[data-pdf-direction]").addEventListener("click", () => this.setDirection(!this.horizontal));
+    $("[data-prev]").onclick = () => this.actions.adjacent(-1);
+    $("[data-next]").onclick = () => this.actions.adjacent(1);
+    const citation = $("[data-copy-citation]");
+    citation.onclick = () => copyText(citation, citation.dataset.copy);
+    $("[data-pdf-direction]").onclick = () => this.setDirection(!this.horizontal);
     const dialog = $("#settingsDialog");
     $("#settings").onclick = () => dialog.showModal();
     dialog.oninput = ({ target }) => {
@@ -82,12 +105,13 @@ export class ReaderUI {
     };
     $("#zoomOut").onclick = () => this.pdfViewer?.decreaseScale();
     $("#zoomIn").onclick = () => this.pdfViewer?.increaseScale();
-    $("#pdfFrame").addEventListener("wheel", event => {
+    const frame = $("#pdfFrame");
+    frame.addEventListener("wheel", event => {
       if (!event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
       $(event.deltaY < 0 ? "#zoomIn" : "#zoomOut").click();
     }, { passive: false });
-    $("#pdfFrame").onkeydown = event => {
+    frame.onkeydown = event => {
       if (!(event.ctrlKey || event.metaKey) || !["+", "=", "-"].includes(event.key)) return;
       event.preventDefault();
       $(event.key === "-" ? "#zoomOut" : "#zoomIn").click();
@@ -97,7 +121,6 @@ export class ReaderUI {
     readerFullscreen.onclick = () => this.toggleFullscreen(document.documentElement);
     $("[data-fullscreen]").onclick = () => this.toggleFullscreen($(".pdf-pane"));
     document.addEventListener("click", (event) => {
-      const popover = $("[data-footnote-popover]");
       if (this.footnoteLink && !popover.contains(event.target) && !event.target.closest(".prose sup a")) {
         this.closeFootnote();
       }
@@ -116,7 +139,7 @@ export class ReaderUI {
       this.actions.adjacent(event.key === "ArrowLeft" ? -1 : 1);
     });
     window.addEventListener("resize", () => this.positionFootnote(), { passive: true });
-    $(".text-pane").addEventListener("scroll", () => this.positionFootnote(), { passive: true });
+    pane.addEventListener("scroll", () => this.positionFootnote(), { passive: true });
     document.addEventListener("fullscreenchange", () => {
       readerFullscreen.title = document.documentElement.matches(":fullscreen") ? t("退出全屏") : t("全屏阅读");
       readerFullscreen.setAttribute("aria-label", readerFullscreen.title);
@@ -128,7 +151,6 @@ export class ReaderUI {
     pdfToggle.hidden = false;
     pdfToggle.onclick = () => {
       if (!this.pdfOpen && this.actions.beforePdfOpen() === false) return;
-      const pane = $(".text-pane");
       // On phones the lower half becomes available again. Keep the last lines in place.
       if (this.pdfOpen && matchMedia("(max-width: 820px)").matches) {
         const space = Math.max(0, pane.scrollTop + $(".pdf-reader-grid").clientHeight - pane.scrollHeight);
@@ -139,7 +161,7 @@ export class ReaderUI {
       this.configurePdf(this.source, true);
     };
     for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
-      $(".pdf-stage").addEventListener(event, () => { this.keepTextPosition = false; }, { passive: true });
+      stage.addEventListener(event, () => { this.keepTextPosition = false; }, { passive: true });
     }
     this.bindSplitter();
     this.setDirection(this.horizontal);
@@ -177,12 +199,27 @@ export class ReaderUI {
   }
 
   renderVolumes(volumes, selected) {
-    $('[popovertarget="volumes"]').textContent = volumes[selected].shortTitle;
+    const { shortTitle, pages } = volumes[selected];
+    bar.hidden = pages.length < 2;
+    bar.max = pages.length - 1;
+    bar.oninput = () => {
+      input.value = pages[bar.valueAsNumber];
+      bar.setAttribute("aria-valuetext", t("第 {} 页", input.value));
+    };
+    $('[popovertarget="volumes"]').textContent = shortTitle;
     $("#volumes").innerHTML = Object.entries(volumes).map(([id, volume]) =>
       `<button data-volume="${id}"${id === String(selected) ? ' aria-current="true"' : ""}>${this.escape(volume.shortTitle)}</button>`).join("");
   }
 
-  renderToc(entries, chapter, { prefix, suffix }) {
+  renderPage(volume, { index, page, title, prefix, suffix }) {
+    const entries = volume.toc || [];
+    let chapter = entries[0];
+    for (const entry of entries) {
+      if (comparePages(entry.page, page) > 0) break;
+      chapter = entry;
+    }
+    const section = $("[data-page-section]");
+    section.textContent = section.title = chapter?.title || title;
     const menu = $("#chapters");
     $('[popovertarget="chapters"]').disabled = !entries.length;
     menu.onbeforetoggle = event => {
@@ -193,56 +230,28 @@ export class ReaderUI {
         </button>`).join("");
       requestAnimationFrame(() => menu.querySelector("[aria-current]")?.scrollIntoView({ block: "center" }));
     };
-  }
-
-  renderPage(view) {
-    const { pages, index } = view;
-    const lastPage = view.lastPage || pages.at(-1);
-    const section = $("[data-page-section]");
-    section.textContent = section.title = view.section;
+    const lastPage = volume.lastNumber || volume.pages.at(-1);
     $(".reading-nav :popover-open")?.hidePopover();
-    const input = $("[data-page-input]");
     $("[data-page-total]").textContent = `/ ${lastPage}`;
     input.setAttribute("aria-label", t("文本页码，最大页码 {}", lastPage));
-    $(".site-header").style.setProperty("--progress", 100 * (index + 1) / pages.length + "%");
+    $(".site-header").style.setProperty("--progress", 100 * (index + 1) / volume.pages.length + "%");
     $("[data-prev]").disabled = index === 0;
-    $("[data-next]").disabled = index === pages.length - 1;
-    const bar = $("#book-scroll");
-    bar.hidden = pages.length < 2;
-    bar.max = pages.length - 1;
+    $("[data-next]").disabled = index === volume.pages.length - 1;
     bar.value = index;
-    bar.oninput = () => {
-      const page = pages[bar.valueAsNumber];
-      input.value = page;
-      bar.setAttribute("aria-valuetext", t("第 {} 页", page));
-    };
-    bar.oninput();
-    bar.onchange = () => this.actions.page(bar.valueAsNumber);
-    $(".text-pane").style.removeProperty("--end-space");
+    bar.setAttribute("aria-valuetext", t("第 {} 页", page));
+    pane.style.removeProperty("--end-space");
     this.closeFootnote();
   }
 
   renderNumber(page, citation) {
-    const input = $("[data-page-input]");
     input.defaultValue = page;
     if (document.activeElement !== input) input.value = page;
     input.style.width = Math.min(14, Math.max(5, page.length + 1)) + "ch";
-    $("[data-copy-citation]").dataset.citation = citation;
+    $("[data-copy-citation]").dataset.copy = citation;
   }
 
   showError(message) {
     $(".prose").innerHTML = `<h1>${t("页面加载失败")}</h1><p>${this.escape(message)}</p>`;
-  }
-
-  async copyCitation() {
-    const button = $("[data-copy-citation]");
-    try {
-      await navigator.clipboard.writeText(button.dataset.citation || "");
-      button.classList.add("copied");
-      setTimeout(() => button.classList.remove("copied"), 1200);
-    } catch {
-      window.prompt(t("复制本页引用"), button.dataset.citation || "");
-    }
   }
 
   async handleTextClick(event, link) {
@@ -286,7 +295,6 @@ export class ReaderUI {
     this.footnoteLink = link;
     $("[data-footnote-jump]").href = link.href;
     this.footnoteJump = local ? () => target.scrollIntoView({ behavior: "instant", block: "center" }) : jump;
-    const popover = $("[data-footnote-popover]");
     popover.classList.add("is-visible");
     popover.setAttribute("aria-hidden", "false");
     this.positionFootnote();
@@ -294,7 +302,6 @@ export class ReaderUI {
 
   closeFootnote() {
     if (!this.footnoteLink) return;
-    const popover = $("[data-footnote-popover]");
     popover.classList.remove("is-visible");
     popover.setAttribute("aria-hidden", "true");
     $("[data-footnote-body]").replaceChildren();
@@ -302,7 +309,6 @@ export class ReaderUI {
   }
 
   positionFootnote() {
-    const popover = $("[data-footnote-popover]");
     if (!this.footnoteLink || !popover.classList.contains("is-visible")) return;
     if (matchMedia("(max-width: 900px)").matches) {
       popover.style.removeProperty("left");
@@ -323,10 +329,9 @@ export class ReaderUI {
     button.setAttribute("aria-pressed", String(this.horizontal));
     button.textContent = this.horizontal ? t("上下翻页") : t("左右翻页");
     button.title = this.horizontal ? t("改为上下连续翻页") : t("改为左右连续翻页");
-    if (this.pdfViewer && this.pdfRuntime) {
-      this.pdfViewer.scrollMode = this.horizontal
-        ? this.pdfRuntime.viewer.ScrollMode.HORIZONTAL
-        : this.pdfRuntime.viewer.ScrollMode.VERTICAL;
+    if (this.pdfViewer) {
+      const { ScrollMode } = this.pdfRuntime.viewer;
+      this.pdfViewer.scrollMode = this.horizontal ? ScrollMode.HORIZONTAL : ScrollMode.VERTICAL;
     }
     if (this.horizontal === defaults.horizontal) localStorage.removeItem(PDF_DIRECTION_KEY);
     else localStorage.setItem(PDF_DIRECTION_KEY, this.horizontal ? "1" : "0");
@@ -334,31 +339,25 @@ export class ReaderUI {
   }
 
   schedulePdfTextSync() {
-    if (this.horizontal || !this.pdfOpen || this.keepTextPosition || this.pdfSyncFrame) return;
-    this.pdfSyncFrame = requestAnimationFrame(() => {
-      this.pdfSyncFrame = 0;
-      this.syncTextToPdfGroup();
-    });
+    if (this.pdfSyncFrame || this.horizontal || !this.pdfOpen || this.keepTextPosition) return;
+    this.pdfSyncFrame = requestAnimationFrame(() => this.syncTextToPdfGroup());
   }
 
   syncTextToPdfGroup() {
+    this.pdfSyncFrame = 0;
     const { first, next } = this.pdfSyncGroup || {};
-    if (this.keepTextPosition || !this.pdfOpen || this.horizontal || first == null || !this.pdfViewer?.pdfDocument) return;
-    const stage = $(".pdf-stage");
-    const textPane = $(".text-pane");
-    const startView = this.pdfViewer.getPageView(first);
-    const endView = this.pdfViewer.getPageView(next >= 0 ? next : this.pdfViewer.pagesCount - 1);
-    if (!startView?.div || !endView?.div) return;
-
+    if (first == null || this.horizontal || this.keepTextPosition || !this.pdfViewer?.pdfDocument) return;
+    const start = this.pdfViewer.getPageView(first)?.div?.getBoundingClientRect().top;
+    const last = this.pdfViewer.getPageView(next >= 0 ? next : this.pdfViewer.pagesCount - 1)?.div;
+    if (start == null || !last) return;
     const top = stage.getBoundingClientRect().top;
-    const start = startView.div.getBoundingClientRect().top;
-    const end = endView.div.getBoundingClientRect()[next >= 0 ? "top" : "bottom"];
+    const end = last.getBoundingClientRect()[next >= 0 ? "top" : "bottom"];
     if (end <= start) return;
     const progress = Math.max(0, Math.min(1, (top - start) / (end - start)));
     const page = $(".text-page[aria-current]");
     if (!page) return;
-    const target = page.offsetTop - $(".prose").offsetTop + progress * Math.max(0, page.offsetHeight - textPane.clientHeight);
-    if (Math.abs(textPane.scrollTop - target) > 0.5) textPane.scrollTop = target;
+    const target = page.offsetTop - $(".prose").offsetTop + progress * Math.max(0, page.offsetHeight - pane.clientHeight);
+    if (Math.abs(pane.scrollTop - target) > 0.5) pane.scrollTop = target;
   }
 
   applyScan() {
@@ -369,7 +368,6 @@ export class ReaderUI {
     const brightness = $("#brightness").value;
     $("#brightnessValue").value = brightness + "%";
     const paper = $("#paper").value, ink = $("#ink").value;
-    const stage = $(".pdf-stage");
     stage.style.setProperty("--paper", paper);
     const filters = [];
     if (paper !== "#ffffff" || ink !== "#000000") {
@@ -394,7 +392,7 @@ export class ReaderUI {
   configurePdf(url, keepTextPosition = false) {
     if (settings.disablePdf) return;
     this.keepTextPosition = keepTextPosition;
-    const changed = url !== this.source;
+    if (url !== this.source) this.releasePdf();
     this.source = url;
     const open = Boolean(url && this.pdfOpen);
     document.body.classList.toggle("text-only", !open);
@@ -402,7 +400,8 @@ export class ReaderUI {
     toggle.disabled = !url;
     toggle.setAttribute("aria-pressed", String(open));
     this.actions.pdfToggle(open);
-    if (changed) this.releasePdf();
+    if (!this.pdfSyncGroup) return;
+    this.pdfSyncGroup.first = null;
     if (!open) return this.actions.pdfGroup();
     this.bindPdfGroup(true);
   }
@@ -421,14 +420,14 @@ export class ReaderUI {
     if (!this.pdfDocument) return;
     if (!this.pdfViewer.pdfDocument) return this.pdfViewer.setDocument(this.pdfDocument);
     const group = this.pdfSyncGroup;
-    const first = this.labelIndex.get(group.startLabel);
+    const first = group.first ?? this.labelIndex.get(group.startLabel);
     if (first == null) return this.setPdfStatus(t("PDF 中找不到页面标签“{}”", group.startLabel));
-    const next = this.labelIndex.get(group.endLabel) ?? -1;
-    group.first = first;
-    group.next = next;
-    this.setPdfStatus();
     if (jump) this.pdfViewer.currentPageNumber = first + 1;
-    const end = group.endLabel == null ? this.pdfDocument.numPages : Math.max(first + 1, next);
+    if (group.first != null) return;
+    group.first = first;
+    group.next = this.labelIndex.get(group.endLabel) ?? -1;
+    this.setPdfStatus();
+    const end = group.endLabel == null ? this.pdfDocument.numPages : Math.max(first + 1, group.next);
     this.actions.pdfGroup(this.pdfDocument, this.pdfViewer, first, end);
   }
 
@@ -437,7 +436,7 @@ export class ReaderUI {
     this.pdfStylesheet ??= new Promise((resolve, reject) => {
       const link = document.createElement("link");
       link.rel = "stylesheet";
-      link.href = new URL("./vendor/pdfjs/web/pdf_viewer.css", import.meta.url).href;
+      link.href = pdfBase + "web/pdf_viewer.css";
       link.onload = resolve;
       link.onerror = () => {
         link.remove();
@@ -447,19 +446,19 @@ export class ReaderUI {
       document.head.prepend(link);
     });
     await this.pdfStylesheet;
-    const pdfjs = await import(new URL("./vendor/pdfjs/build/pdf.js", import.meta.url));
+    const pdfjs = await import(pdfBase + "build/pdf.js");
     globalThis.pdfjsLib = pdfjs;
-    const viewer = await import(new URL("./vendor/pdfjs/web/pdf_viewer.js", import.meta.url));
+    const viewer = await import(pdfBase + "web/pdf_viewer.js");
     if (this.pdfRuntime) return this.pdfRuntime;
-    pdfjs.GlobalWorkerOptions.workerSrc = new URL("./vendor/pdfjs/build/pdf.worker.js", import.meta.url).href;
+    pdfjs.GlobalWorkerOptions.workerSrc = pdfBase + "build/pdf.worker.js";
     const eventBus = new viewer.EventBus();
     this.pdfLinkService = new viewer.PDFLinkService({ eventBus });
     this.pdfViewer = new viewer.PDFViewer({
-      container: $(".pdf-stage"),
+      container: stage,
       viewer: $("[data-pdf-viewer]"),
       eventBus,
       linkService: this.pdfLinkService,
-      imageResourcesPath: new URL("./vendor/pdfjs/web/images/", import.meta.url).href
+      imageResourcesPath: pdfBase + "web/images/"
     });
     this.pdfLinkService.setViewer(this.pdfViewer);
     this.pdfRuntime = { pdfjs, viewer };
@@ -495,10 +494,10 @@ export class ReaderUI {
       task = this.pdfLoadingTask = pdfjs.getDocument({
         url, disableAutoFetch: true, disableStream: true,
         httpHeaders: { "Cache-Control": "no-cache" },
-        cMapUrl: new URL("./vendor/pdfjs/cmaps/", import.meta.url).href,
+        cMapUrl: pdfBase + "cmaps/",
         cMapPacked: true,
-        standardFontDataUrl: new URL("./vendor/pdfjs/standard_fonts/", import.meta.url).href,
-        wasmUrl: new URL("./vendor/pdfjs/wasm/", import.meta.url).href
+        standardFontDataUrl: pdfBase + "standard_fonts/",
+        wasmUrl: pdfBase + "wasm/"
       });
       const pdfDocument = await task.promise;
       if (task !== this.pdfLoadingTask) return;
@@ -519,9 +518,8 @@ export class ReaderUI {
     }
   }
 
-  async toggleFullscreen(pane) {
-    if (document.fullscreenElement === pane) await document.exitFullscreen();
-    else await pane.requestFullscreen();
+  toggleFullscreen(pane) {
+    return document.fullscreenElement === pane ? document.exitFullscreen() : pane.requestFullscreen();
   }
 
   escape(value) {

@@ -9,6 +9,47 @@ export function rectAtPoint(range, { clientX: x, clientY: y }) {
   }
 }
 
+// Read styles at copy time, after the book stylesheet has been applied.
+export function rangeContent(range, { markdown = false, tag = "div", fallback = "" } = {}) {
+  const html = markdown ? null : document.createElement(tag);
+  function visit(node, parent, bold = false, italic = false) {
+    if (range && !range.intersectsNode(node)) return "";
+    if (node.nodeType === Node.TEXT_NODE) {
+      const start = node === range?.startContainer ? range.startOffset : 0;
+      const end = node === range?.endContainer ? range.endOffset : node.length;
+      const text = node.data.slice(start, end);
+      parent?.append(text);
+      return markdown ? text.replace(/[\\*]/g, "\\$&") : text;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE || node.matches("script,style,button,.endOfContent")) return "";
+    const style = getComputedStyle(node);
+    const heavy = Number(style.fontWeight) >= 600;
+    const slanted = style.fontStyle !== "normal";
+    const addBold = markdown && !bold && (heavy || node.matches("strong,b"));
+    const addItalic = markdown && !italic && (slanted || node.matches("em,i"));
+    if (parent) {
+      const link = node.matches("a[href]") && /^https?:/.test(node.href);
+      const keep = node.matches("p,br,blockquote,h1,h2,h3,h4,h5,h6,ol,ul,li,pre,code,sup,sub,u,s,em,i,strong,b");
+      const part = document.createElement(link ? "a" : keep ? node.localName : "span");
+      if (link) part.href = node.href;
+      if (heavy) part.style.fontWeight = "bold";
+      if (slanted) part.style.fontStyle = style.fontStyle;
+      if (style.textDecorationLine !== "none") part.style.textDecoration = style.textDecorationLine;
+      if (keep || part.attributes.length) parent = parent.appendChild(part);
+    }
+    let text = node.localName === "br" ? "\n" : "";
+    for (const child of node.childNodes) text += visit(child, parent, bold || addBold, italic || addItalic);
+    const mark = (addBold ? "**" : "") + (addItalic ? "*" : "");
+    if (mark) text = text.replace(/\S(?:.*\S)?/g, match => mark + match + mark);
+    return node.matches("p,li") ? text + "\n\n" : text;
+  }
+  let root = range?.commonAncestorContainer;
+  if (root?.nodeType === Node.TEXT_NODE) root = root.parentElement;
+  while (root?.parentElement && getComputedStyle(root).display === "inline") root = root.parentElement;
+  const text = visit(root || document.createTextNode(fallback), html).trim().replace(/\n\s*\n/g, "\n\n");
+  return { html, text };
+}
+
 class TextIndex {
   constructor(root, pdf = false) {
     this.nodes = [];
@@ -65,9 +106,7 @@ class TextIndex {
     if (start >= prefix.length && this.raw.startsWith(context, start - prefix.length)) return start;
     const match = this.raw.indexOf(context);
     if (match >= 0 && this.raw.indexOf(context, match + 1) < 0) return match + prefix.length;
-    if (context === quote) return null;
-    start = this.raw.indexOf(quote);
-    return start >= 0 && this.raw.indexOf(quote, start + 1) < 0 ? start : null;
+    return context === quote ? null : this.locate({ quote });
   }
 }
 
@@ -95,7 +134,7 @@ export class DocumentModel {
     if (!pdf) return this.clear();
     this.viewer = viewer;
     const pages = this.pages = [];
-    const result = { skipSpaces: true, text: "", starts: [], ends: [] };
+    const result = { skipSpaces: true, text: "" };
     for (let i = first; i < end; i++) {
       const page = { number: i + 1, start: result.text.length };
       try {

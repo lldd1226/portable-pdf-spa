@@ -6,7 +6,7 @@
   <title>PDF网页对照阅读器</title>
   <link rel="stylesheet" href="../base.css?v=7">
   <link rel="stylesheet" data-book-css media="not all">
-  <link rel="stylesheet" href="../reader.css?v=18">
+  <link rel="stylesheet" href="../reader.css?v=19">
 </head>
 <body class="spa-pdf-reader text-only">
   <header class="site-header">
@@ -68,7 +68,11 @@
       </dialog>
     </aside>
     <aside id="notes" aria-label="本页批注" hidden>
-      <header><button type="button" data-back hidden>‹ 返回</button><strong>本页批注</strong><span data-count></span><button data-close aria-label="关闭批注">×</button></header>
+      <header>
+        <button type="button" data-back hidden>‹ 返回</button>
+        <strong>本页批注</strong><span data-count></span>
+        <button data-close aria-label="关闭批注">×</button>
+      </header>
       <output aria-live="polite"></output>
       <form hidden>
         <button type="button" data-sentence>扩展到整句</button>
@@ -91,6 +95,12 @@
         </div>
       </form>
       <div class="note-list" data-empty="选取正文后点「新增笔记」"></div>
+      <div class="note-copy" role="group" aria-label="复制">
+        <span>复制</span>
+        <button data-share aria-label="复制链接" hidden>链接</button>
+        <button data-full aria-label="复制全文" hidden>全文</button>
+        <button data-markdown aria-label="复制 Markdown" hidden>Markdown</button>
+      </div>
     </aside>
   </main>
   <div id="selectionMenu" role="group" aria-label="选文操作" hidden>
@@ -127,6 +137,6 @@
     </button>
   </footer>
   <div class="footnote-popover" data-footnote-popover role="dialog" aria-label="脚注" aria-hidden="true"><div data-footnote-body></div><a href="#" data-footnote-jump>跳到对应脚注</a></div>
-  <script type="module" src="../reader-app.js?v=9"></script>
+  <script type="module" src="../reader-app.js?v=13"></script>
 </body>
 </html>

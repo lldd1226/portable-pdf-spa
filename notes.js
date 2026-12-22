@@ -1,15 +1,19 @@
 import { t } from "./i18n.js";
 import { user, root } from "./home.js?v=5";
-
-import { rectAtPoint } from "./document.js";
+import { copyText } from "./reader-ui.js?v=10";
+import { rectAtPoint, rangeContent } from "./document.js?v=2";
 
 const panel = document.querySelector("#notes");
 const list = panel.querySelector(".note-list");
 const form = panel.querySelector("form");
 const removeButton = form.querySelector("[data-delete]");
 const status = panel.querySelector("output");
+const share = panel.querySelector("[data-share]");
+const full = panel.querySelector("[data-full]");
+const markdown = panel.querySelector("[data-markdown]");
 const toggle = document.querySelector("[data-notes]");
 const colors = ["gold", "rose", "mint", "blue"];
+for (const color of colors) CSS.highlights.set(color, new Highlight());
 const prose = document.querySelector(".prose");
 const pane = prose.parentElement;
 const tip = document.querySelector("#note-tip");
@@ -109,12 +113,14 @@ function followText() {
 }
 
 function alignNotes() {
-  if (!current || pane.hidden) return;
+  const marks = current?.marks;
+  if (!marks?.length) return list.style.removeProperty("--page-height");
+  if (pane.hidden) return;
   const bounds = pane.getBoundingClientRect();
   let nextTag = 0;
   const following = followsText();
   const top = bounds.top - pane.scrollTop;
-  for (const mark of current.marks) {
+  for (const mark of marks) {
     const { tag, range } = mark;
     if (following) {
       mark.y = range.getBoundingClientRect().top - top;
@@ -130,29 +136,23 @@ function alignNotes() {
   }
   if (!following) return;
   // Measure in document coordinates only when the layout changes.
-  if (!current.marks.length) {
-    list.style.removeProperty("--page-height");
-    return;
-  }
   const headerHeight = list.getBoundingClientRect().top + panel.scrollTop - bounds.top;
   let next = headerHeight;
   const pageHeight = pane.scrollHeight - headerHeight - 16;
-  for (const mark of current.marks) {
+  for (const mark of marks) {
     const gap = Math.max(12, mark.y - next);
     mark.item.style.setProperty("--gap", gap + "px");
     next += gap + mark.height;
     mark.bottom = next - headerHeight;
   }
-  const last = current.marks.at(-1);
+  const last = marks.at(-1);
   const overflow = next - last.height - last.y;
   list.style.setProperty("--page-height", Math.max(0, pageHeight + overflow) + "px");
   followText();
 }
 
 const layout = new ResizeObserver(alignNotes);
-layout.observe(pane);
-layout.observe(prose);
-layout.observe(panel);
+for (const node of [pane, prose, panel]) layout.observe(node);
 
 function preview(range) {
   const color = form.elements.color.value;
@@ -169,24 +169,26 @@ function edit(anchor, item, { all = current.all, refresh = false } = {}) {
   hideTip();
   CSS.highlights.delete("active-note");
   current.item?.removeAttribute("aria-current");
-  panel.querySelector("[data-back]").hidden = !item || Boolean(anchor);
+  panel.querySelector("[data-back]").hidden = !all || !item || Boolean(anchor);
   current.item = item;
-  refresh ||= Boolean(current.all && !current.editing) !== (all && !anchor);
+  share.hidden = full.hidden = markdown.hidden = !item;
+  if (!item) share.onclick = full.onclick = markdown.onclick = null;
   current.all = all;
   current.editing = anchor;
-  panel.hidden = !all && !anchor;
+  panel.hidden = !all && !anchor && !item;
   toggle.setAttribute("aria-expanded", String(!panel.hidden));
   form.hidden = !anchor;
   list.hidden = Boolean(anchor);
   syncPanes();
   if (!panel.hidden) fitKeyboard();
   if (refresh) render();
+  else highlightNotes();
   status.textContent = "";
   panel.querySelector("strong").textContent = anchor ? (anchor.id ? t("编辑笔记") : t("新增笔记"))
     : item ? t("查看笔记") : t("本页批注");
   if (!anchor) {
-    item?.setAttribute("aria-current", "true");
-    if (!item && !panel.hidden && !refresh) requestAnimationFrame(alignNotes);
+    if (item) item.setAttribute("aria-current", "true");
+    else if (all && !refresh) alignNotes();
     return;
   }
   form.querySelector("blockquote").textContent = anchor.quote;
@@ -197,6 +199,7 @@ function edit(anchor, item, { all = current.all, refresh = false } = {}) {
   preview();
   panel.scrollTop = 0;
   form.querySelector("[data-sentence]").hidden = Boolean(anchor.id);
+  field.focus({ preventScroll: true });
 }
 
 export function canCloseNotes({ scroll = false } = {}) {
@@ -211,8 +214,45 @@ function focusNote(owner, note, range, item) {
   if (current.item === item || !canCloseNotes()) return;
   const own = owner === user;
   edit(own ? note : null, item);
-  if (own) field.focus({ preventScroll: true });
-  else panel.scrollTop = 0;
+  const link = new URL(`?v=${encodeURIComponent(current.book.id)}&p=${current.page}&note=${note.id}`, location.href).href;
+  share.onclick = () => copyText(share, link);
+  full.onclick = markdown.onclick = ({ currentTarget: button }) => {
+    const [source, page, end] = current.citation(range);
+    const by = !own && note.text ? t("{} 的批注", owner) : "";
+    const asMarkdown = button === markdown;
+    const { html: quote, text: excerpt } = rangeContent(range, { markdown: asMarkdown, tag: "blockquote", fallback: note.quote });
+    if (asMarkdown) {
+      const lines = excerpt.split(/\r?\n/).map(line => line ? "> " + line : ">").join("\n");
+      const url = link.replaceAll("(", "%28").replaceAll(")", "%29");
+      const cite = "> ——" + source + "[" + page + "](" + url + ")" + end;
+      return copyText(button, [lines + "\n>\n" + cite, by && "**" + by + "**", note.text].filter(Boolean).join("\n\n"));
+    }
+    const content = document.createElement("div");
+    const cite = document.createElement("p");
+    const target = document.createElement("a");
+    target.href = link;
+    target.textContent = page;
+    cite.append("——" + source, target, end);
+    quote.append(cite);
+    content.append(quote);
+    const lines = ["“" + excerpt + "”\n" + cite.textContent];
+    if (by) {
+      const author = document.createElement("strong");
+      author.textContent = by;
+      content.append(author);
+      lines.push(by);
+    }
+    if (note.text) {
+      const body = document.createElement("p");
+      body.style.whiteSpace = "pre-wrap";
+      appendText(body, note.text);
+      content.append(body);
+      lines.push(body.textContent);
+    }
+    lines.push(t("原文链接：") + link);
+    return copyText(button, lines.join("\n\n"), content);
+  };
+  if (!own) panel.scrollTop = 0;
   if (!range) {
     status.textContent = t("正文已变化，无法唯一定位原文。");
     return;
@@ -222,25 +262,54 @@ function focusNote(owner, note, range, item) {
   const bounds = pane.getBoundingClientRect();
   if (rect.bottom <= bounds.top || rect.top >= bounds.bottom)
     pane.scrollTop += rect.top - bounds.top - pane.clientHeight / 3;
-  current.onFocus();
-  current.model.select(range);
+  current.matchText(range);
   if (!own) document.documentElement.style.setProperty("--note-preview", "var(--" + note.color + ")");
   CSS.highlights.set("active-note", new Highlight(range));
 }
 
+function noteButton({ owner, note, open }, mark, showOwner) {
+  const item = document.createElement("button");
+  item.type = "button";
+  item.onclick = open;
+  item.dataset.color = note.color;
+  if (mark) {
+    const quote = document.createElement("span");
+    quote.textContent = note.quote;
+    item.append(quote);
+  }
+  const missing = mark && !mark.range;
+  if (mark || showOwner || owner !== user || !note.text) {
+    const source = document.createElement("small");
+    source.textContent = (owner === user && note.text ? t("我") : owner) + (missing ? t(" · 原文已变化") : "");
+    item.append(source);
+  }
+  if (note.text) appendText(item, note.text);
+  return item;
+}
+
+function highlightNotes() {
+  const all = current.all && !current.editing;
+  for (const color of colors) CSS.highlights.get(color).clear();
+  for (const mark of current.marks) {
+    mark.visible = all ? mark.entries : mark.mine;
+    if (mark.visible.length) CSS.highlights.get(mark.color)?.add(mark.range);
+  }
+}
+
 function render() {
-  hideTip();
-  for (const mark of current.marks) mark.tag?.remove();
+  const { groups, model, marks } = current;
+  for (const mark of marks) mark.tag?.remove();
+  marks.length = 0;
   list.replaceChildren();
-  const { groups, model, all, editing } = current;
-  const marks = current.marks = [];
   const entries = [];
-  let count = 0;
-  for (const color of colors) CSS.highlights.set(color, new Highlight());
   for (const [owner, notes] of groups) {
-    count += notes.length;
     for (const note of notes) entries.push({ owner, note, start: model.html.locate(note) });
   }
+  const count = entries.length;
+  panel.querySelector("[data-count]").textContent = count;
+  toggle.querySelector("span").textContent = count || "";
+  toggle.title = count ? `${t("批注")} (${count})` : t("批注");
+  toggle.hidden = !user && !count;
 
   // Group by relocated offsets before creating one DOM range per passage.
   entries.sort((a, b) => {
@@ -252,53 +321,38 @@ function render() {
     const end = start == null ? null : start + note.quote.length;
     let mark = marks.at(-1);
     if (start == null || mark?.start !== start || mark.end !== end) {
-      const card = document.createElement("div");
-      list.append(card);
-      mark = { start, end, range: model.html.range(start, end), item: card, entries: [] };
+      const card = list.appendChild(document.createElement("div"));
+      mark = { start, end, range: model.html.range(start, end), item: card, entries: [], mine: [] };
       if (mark.range) marks.push(mark);
     }
-    const { range } = mark;
     mark.entries.push(entry);
-    if (owner === user) mark.own ??= note;
-    const item = document.createElement("button");
-    item.type = "button";
-    item.dataset.color = note.color;
-    const quote = document.createElement("span");
-    quote.textContent = note.quote;
-    item.append(quote);
-    if (all || owner !== user || !range) {
-      const source = document.createElement("small");
-      source.textContent = (owner === user ? t("我") : owner) + (range ? "" : t(" · 原文已变化"));
-      item.append(source);
-    }
-    appendText(item, note.text || t("仅高亮"));
-    entry.open = item.onclick = () => focusNote(owner, note, range, item);
+    if (owner === user) mark.mine.push(entry);
+    entry.open = () => focusNote(owner, note, mark.range, item);
+    const item = noteButton(entry, mark);
     mark.item.append(item);
   }
   for (const mark of marks) {
-    const { entries, range } = mark;
-    const note = mark.own || entries[0].note;
-    mark.visible = all && !editing ? entries : entries.filter(entry => entry.owner === user);
-    if (mark.visible.length) CSS.highlights.get(note.color)?.add(range);
+    const { entries } = mark;
+    const note = (mark.mine[0] || entries[0]).note;
+    mark.color = note.color;
     if (entries.length === 1 && !note.text) continue;
     const tag = mark.tag = document.createElement("button");
     tag.className = "note-tag";
     tag.dataset.color = note.color;
     tag.setAttribute("aria-label", t("查看 {} 条批注", entries.length) + " " + note.quote.slice(0, 24));
     if (entries.length > 1) tag.textContent = entries.length;
-    tag.onclick = () => showTip([mark], tag.getBoundingClientRect(), true);
+    tag.onclick = () => showTip([mark], tag.getBoundingClientRect(), true, true);
     pane.append(tag);
   }
+  highlightNotes();
   alignNotes();
-  panel.querySelector("[data-count]").textContent = entries.length;
-  toggle.querySelector("span").textContent = count || "";
-  toggle.title = count ? `${t("批注")} (${count})` : t("批注");
-  toggle.hidden = !user && !count;
+  return entries;
 }
 
-export async function loadNotes(book, page, model, onFocus) {
+export async function loadNotes(book, page, model, matchText, citation) {
   const all = Boolean(current?.all && wide.matches && document.body.classList.contains("text-only"));
-  const context = current = { book, page, model, onFocus, groups: new Map(), marks: current?.marks || [] };
+  if (current?.model === model && !status.textContent) return edit(null, null, { all });
+  const context = current = { book, page, model, matchText, citation, groups: new Map(), marks: current?.marks || [] };
   edit(null, null, { all, refresh: true });
   if (!book.notes[page]?.length) return;
   try {
@@ -308,8 +362,11 @@ export async function loadNotes(book, page, model, onFocus) {
       return [owner, await response.json()];
     }));
     if (current !== context) return;
+    const id = new URLSearchParams(location.search).get("note");
+    if (id && panel.hidden) toggle.click();
     context.groups = new Map(groups);
-    render();
+    const entries = render();
+    if (id && !current.editing) entries.find(entry => entry.note.id === id)?.open();
   } catch (error) {
     if (current === context) status.textContent = error.message;
   }
@@ -318,7 +375,6 @@ export async function loadNotes(book, page, model, onFocus) {
 export function addNote(anchor) {
   if (!user || !current || !canCloseNotes()) return;
   edit(anchor);
-  field.focus({ preventScroll: true });
 }
 
 async function save(remove) {
@@ -421,18 +477,16 @@ removeButton.onclick = () => {
 };
 export function previewAt(event, fixed) {
   const marks = [];
-  let anchor, tagged;
+  let anchor;
   if (!current || !getSelection().isCollapsed || event.target.closest("a")) return hideTip();
   for (const mark of current.marks) {
-    const entries = mark.visible;
-    if (!entries.length) continue;
+    if (!mark.visible.length) continue;
     const rect = rectAtPoint(mark.range, event);
     if (!rect) continue;
-    tagged ||= entries.length > 1 || entries[0].note.text;
     anchor ||= rect;
-    marks.push({ ...mark, entries });
+    marks.push(mark);
   }
-  if (!anchor || (!fixed && !tagged)) return hideTip();
+  if (!anchor) return hideTip();
   if (fixed) event.preventDefault();
   showTip(marks, anchor, fixed);
 }
@@ -448,39 +502,25 @@ function hideTip() {
   }
 }
 
-function showTip(marks, rect, fixed) {
+function showTip(marks, rect, fixed, fromTag = false) {
   hideTip();
   pinned = fixed;
   if (fixed) {
     CSS.highlights.set("reading-note", new Highlight(...marks.map(mark => mark.range)));
-    if (pdfToggle.getAttribute("aria-pressed") === "true") {
-      current.onFocus();
-      current.model.select(marks[0].range);
-    }
+    if (pdfToggle.getAttribute("aria-pressed") === "true") current.matchText(marks[0].range);
   }
   tip.replaceChildren();
-  for (const { start, end, entries, own } of marks) {
-    for (const entry of entries) {
-      const { owner, note, open } = entry;
-      const row = document.createElement("div");
-      row.dataset.color = note.color;
-      if (marks.length > 1 || entries.length > 1 || owner !== user) {
-        const by = document.createElement("small");
-        by.textContent = owner === user ? t("我") : owner;
-        row.append(by);
-      }
-      appendText(row, note.text || t("仅高亮"));
-      const add = !own && entry === entries.at(-1);
-      if (user && (add || (owner === user && current.editing !== note))) {
-        const button = document.createElement("button");
-        button.textContent = add ? t("＋添加我的笔记") : t("编辑");
-        button.onclick = add ? () => addNote(current.model.html.anchor(start, end)) : open;
-        row.append(button);
-      }
-      tip.append(row);
+  for (const { start, end, entries: all, visible, mine } of marks) {
+    const entries = fromTag ? all : visible;
+    for (const entry of entries) tip.append(noteButton(entry, null, marks.length > 1 || entries.length > 1));
+    if (user && !mine.length) {
+      const button = document.createElement("button");
+      button.textContent = t("＋添加我的笔记");
+      button.onclick = () => addNote(current.model.html.anchor(start, end));
+      tip.append(button);
     }
   }
-  tip.dataset.color = (marks[0].own || marks[0].entries[0].note).color;
+  tip.dataset.color = marks[0].color;
   tip.hidden = false;
   tip.scrollTop = 0;
   const left = (rect.left + rect.right - tip.offsetWidth) / 2;
