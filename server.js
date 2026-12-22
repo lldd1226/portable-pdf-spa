@@ -54,8 +54,14 @@ function readJson(file) {
 }
 
 const config = readJson(configPath);
+const preferenceFile = "default-settings.json";
+function readPreferences() {
+  if (args.export) return;
+  const file = local(preferenceFile);
+  if (fs.existsSync(file)) return readJson(file);
+}
 const settings = config.settings ?? {};
-settings.disablePdf = args["no-pdf"] === true || settings.disablePdf === true;
+settings.disablePdf = args["no-pdf"] === true || (readPreferences()?.disablePdf ?? settings.disablePdf) === true;
 const files = new Map();
 const pdfjs = "node_modules/pdfjs-dist/";
 
@@ -157,7 +163,7 @@ function manifest() {
       }
     }
   }
-  return JSON.stringify({ title: config.title, settings, volumes: [...books.values()], user: args.export ? null : user }, null, 2);
+  return JSON.stringify({ title: config.title, settings, preferences: readPreferences(), volumes: [...books.values()], user: args.export ? null : user }, null, 2);
 }
 
 function exportSite() {
@@ -196,9 +202,7 @@ async function save(req, name) {
   if (![ "localhost:" + port, "127.0.0.1:" + port ].includes(host) ||
       req.headers.origin !== "http://" + host) return 403;
   const match = notePattern.exec(name);
-  if (!match) return 404;
-  const [, owner, id, page] = match;
-  if (owner !== user || !Object.hasOwn(books.get(id)?.files ?? {}, page)) return 403;
+  if (!match && name !== preferenceFile) return 404;
   const size = Number(req.headers["content-length"]);
   if (!(size > 0 && size <= 2_000_000)) return 413;
   const chunks = [];
@@ -209,6 +213,23 @@ async function save(req, name) {
   } catch {
     return 400;
   }
+  if (!match) {
+    const current = readPreferences();
+    if (!current) return 404;
+    if (!body || typeof body !== "object" || Array.isArray(body)) return 400;
+    for (const [key, value] of Object.entries(body)) {
+      if (!["theme", "readingMode", "splitView", "textPercent", "horizontal", "scale", "invert",
+        "paper", "ink", "brightness"].includes(key) || (value !== null && typeof value === "object")) return 400;
+      if (value === null) delete current[key];
+      else current[key] = value;
+    }
+    const temp = local(preferenceFile + ".tmp");
+    fs.writeFileSync(temp, JSON.stringify(current, null, 2) + "\n", { flag: "wx" });
+    fs.renameSync(temp, local(preferenceFile));
+    return 204;
+  }
+  const [, owner, id, page] = match;
+  if (owner !== user || !Object.hasOwn(books.get(id)?.files ?? {}, page)) return 403;
   if (!Array.isArray(body?.notes) || !body.notes.every(valid) || !("previous" in body)) return 400;
 
   // Keep comparison and replacement synchronous so two requests cannot interleave.

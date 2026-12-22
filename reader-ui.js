@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { comparePages, settings } from "./home.js?v=5";
+import { comparePages, settings, preference, setPreference } from "./home.js?v=5";
 
 const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 const defaults = {
@@ -10,12 +10,6 @@ const defaults = {
   horizontal: settings.horizontal === true,
   scale: Number(settings.scale) >= .25 && Number(settings.scale) <= 10 ? String(settings.scale) : "page-width"
 };
-const preference = (key, fallback) => (localStorage.getItem(key) ?? (fallback ? "1" : "0")) === "1";
-const PDF_SCALE_KEY = "portablePdfReader.scale";
-const PDF_DIRECTION_KEY = "portablePdfReader.horizontal";
-const PDF_INVERT_KEY = "portablePdfReader.inverted";
-const SPLIT_KEY = "portablePdfReader.textPercent";
-
 const $ = selector => document.querySelector(selector);
 const input = $("[data-page-input]");
 const bar = $("#book-scroll");
@@ -43,8 +37,8 @@ export async function copyText(button, text, content) {
 export class ReaderUI {
   constructor(actions) {
     this.actions = actions;
-    this.horizontal = preference(PDF_DIRECTION_KEY, defaults.horizontal);
-    this.pdfOpen = !settings.disablePdf && preference("portablePdfReader.open", settings.splitView);
+    this.horizontal = preference("horizontal", defaults.horizontal);
+    this.pdfOpen = !settings.disablePdf && preference("splitView", settings.splitView === true);
     this.bindDom();
   }
 
@@ -72,17 +66,20 @@ export class ReaderUI {
     $("[data-next]").onclick = () => this.actions.adjacent(1);
     const citation = $("[data-copy-citation]");
     citation.onclick = () => copyText(citation, citation.dataset.copy);
-    $("[data-pdf-direction]").onclick = () => this.setDirection(!this.horizontal);
+    $("[data-pdf-direction]").onclick = () => {
+      this.setDirection(!this.horizontal);
+      setPreference("horizontal", this.horizontal);
+    };
     const dialog = $("#settingsDialog");
     $("#settings").onclick = () => dialog.showModal();
     dialog.oninput = ({ target }) => {
-      if (target.id === "invert") localStorage.setItem(PDF_INVERT_KEY, target.checked ? "1" : "0");
-      else localStorage.setItem("portablePdfReader." + target.id, target.value);
+      if (target.id === "invert") setPreference("invert", target.checked);
+      else setPreference(target.id, target.id === "brightness" ? target.valueAsNumber : target.value);
       this.applyScan();
     };
     $("#reset").onclick = () => {
-      for (const key of ["paper", "ink", "brightness", "inverted", "horizontal", "scale"]) {
-        localStorage.removeItem("portablePdfReader." + key);
+      for (const key of ["paper", "ink", "brightness", "invert", "horizontal", "scale"]) {
+        setPreference(key, null);
       }
       this.applyScan();
       this.setDirection(defaults.horizontal);
@@ -166,7 +163,7 @@ export class ReaderUI {
         pane.style.setProperty("--end-space", space + "px");
       } else pane.style.removeProperty("--end-space");
       this.pdfOpen = !this.pdfOpen;
-      localStorage.setItem("portablePdfReader.open", this.pdfOpen ? "1" : "0");
+      setPreference("splitView", this.pdfOpen);
       this.configurePdf(this.source, true);
     };
     for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
@@ -180,12 +177,12 @@ export class ReaderUI {
   bindSplitter() {
     const grid = $(".pdf-reader-grid");
     const splitter = $(".pane-splitter");
-    const saved = Number(localStorage.getItem(SPLIT_KEY));
+    const saved = Number(preference("textPercent"));
     if (saved >= 30 && saved <= 70) grid.style.setProperty("--text-percent", `${saved}%`);
     const resize = value => {
       const percent = Math.max(30, Math.min(70, value));
       grid.style.setProperty("--text-percent", `${percent}%`);
-      localStorage.setItem(SPLIT_KEY, String(percent));
+      setPreference("textPercent", percent);
       this.pdfViewer?.update();
     };
     const setFromX = clientX => {
@@ -342,8 +339,6 @@ export class ReaderUI {
       const { ScrollMode } = this.pdfRuntime.viewer;
       this.pdfViewer.scrollMode = this.horizontal ? ScrollMode.HORIZONTAL : ScrollMode.VERTICAL;
     }
-    if (this.horizontal === defaults.horizontal) localStorage.removeItem(PDF_DIRECTION_KEY);
-    else localStorage.setItem(PDF_DIRECTION_KEY, this.horizontal ? "1" : "0");
     this.schedulePdfTextSync();
   }
 
@@ -371,9 +366,9 @@ export class ReaderUI {
 
   applyScan() {
     for (const id of ["paper", "ink", "brightness"]) {
-      $("#" + id).value = localStorage.getItem("portablePdfReader." + id) ?? defaults[id];
+      $("#" + id).value = preference(id, defaults[id]);
     }
-    const invert = $("#invert").checked = preference(PDF_INVERT_KEY, defaults.invert);
+    const invert = $("#invert").checked = preference("invert", defaults.invert);
     const brightness = $("#brightness").value;
     $("#brightnessValue").value = brightness + "%";
     const paper = $("#paper").value, ink = $("#ink").value;
@@ -474,7 +469,7 @@ export class ReaderUI {
     eventBus.on("textlayerrendered", ({ pageNumber }) => this.actions.layer(pageNumber));
     eventBus.on("pagesinit", () => {
       this.pdfViewer.setPageLabels(this.pdfLabels);
-      this.pdfViewer.currentScaleValue = localStorage.getItem(PDF_SCALE_KEY) || defaults.scale;
+      this.pdfViewer.currentScaleValue = preference("scale", defaults.scale);
       this.setDirection(this.horizontal);
       this.bindPdfGroup(true);
     });
@@ -487,8 +482,7 @@ export class ReaderUI {
       const zoom = $("#zoomValue");
       zoom.defaultValue = zoom.value = percent + "%";
       const value = presetValue || String(scale);
-      if (value === defaults.scale) localStorage.removeItem(PDF_SCALE_KEY);
-      else localStorage.setItem(PDF_SCALE_KEY, value);
+      if (value !== String(preference("scale", defaults.scale))) setPreference("scale", value);
     });
     eventBus.on("updateviewarea", () => this.schedulePdfTextSync());
     return this.pdfRuntime;

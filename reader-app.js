@@ -1,5 +1,5 @@
 import { t, setupLanguage } from "./i18n.js";
-import { user, volumes, root as ROOT } from "./home.js?v=5";
+import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=5";
 import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=2";
 import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=12";
 import { ReaderUI, copyText } from "./reader-ui.js?v=11";
@@ -159,7 +159,6 @@ const stage = document.querySelector(".pdf-stage");
 const prose = document.querySelector(".prose");
 let visible = [];
 const textOptions = document.querySelector("#text-options");
-const modeKey = "portablePdfReader.readingMode";
 let continuous;
 
 function setMode(mode) {
@@ -171,14 +170,14 @@ function setMode(mode) {
     if (selected) document.querySelector("[data-text]").title = t("正文") + " · " + button.textContent;
   }
 }
-setMode(localStorage.getItem(modeKey) || "continuous");
+setMode(preference("readingMode") === "file" ? "file" : "continuous");
 textOptions.onclick = ({ target }) => {
   textOptions.hidePopover();
   const mode = target.dataset.mode;
   if (!mode) return;
   if (pane.hidden) textOptions.querySelector("[data-visibility]").click();
   if (target.ariaPressed === "true") return;
-  localStorage.setItem(modeKey, mode);
+  setPreference("readingMode", mode);
   setMode(mode);
   if (!visible.length) return;
   const { node, boundary, index } = state.active;

@@ -51,6 +51,13 @@ def catalog(selected, config_path=ROOT / "mew-reader.json"):
     return books, config.get("settings", {}), config.get("title")
 
 
+def preferences():
+    path = ROOT / "default-settings.json"
+    if path.is_symlink():
+        raise ValueError("不支持设置文件链接")
+    return json.loads(path.read_bytes()) if path.is_file() else None
+
+
 def note_path(user, key, page):
     return local(f"{identifier(user)}/{identifier(key)}/{identifier(page)}.json", NOTES)
 
@@ -70,8 +77,10 @@ def manifest(books, settings, title, user, include=None, files=None):
             book["notes"].setdefault(page, []).append(identifier(owner))
             if files is not None:
                 files[f"notes/{owner}/{book['id']}/{page}.json"] = note_path(owner, book["id"], page)
-    return json.dumps(dict(title=title, settings=settings, volumes=list(books.values()), user=user),
-                      ensure_ascii=False, indent=2 if user is None else None).encode()
+    data = dict(title=title, settings=settings, volumes=list(books.values()), user=user)
+    if user is not None:
+        data["preferences"] = preferences()
+    return json.dumps(data, ensure_ascii=False, indent=2 if user is None else None).encode()
 
 
 def assets(disable_pdf):
@@ -231,19 +240,48 @@ def serve(books, files, settings, title, user, origins, port):
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    @app.put("/notes/{owner}/{key}/{page}.json")
-    async def save(owner: str, key: str, page: str, request: Request):
+    async def read_changes(request):
         origin = f"http://{request.headers.get('host')}"
         if origin not in origins or request.headers.get("origin") != origin:
             raise HTTPException(403)
-        if owner != user or page not in books.get(key, {}).get("files", {}):
-            raise HTTPException(403)
-        path = note_path(user, key, page)
         try:
             length = int(request.headers.get("content-length", 0))
             if not 0 < length <= 2_000_000:
                 raise HTTPException(413)
-            body = await request.json()
+            return await request.json()
+        except ValueError:
+            raise HTTPException(400)
+
+    @app.put("/default-settings.json")
+    async def save_preferences(request: Request):
+        changes = await read_changes(request)
+        current = preferences()
+        if current is None:
+            raise HTTPException(404)
+        keys = {"theme", "readingMode", "splitView", "textPercent", "horizontal", "scale",
+                "invert", "paper", "ink", "brightness"}
+        if not isinstance(changes, dict) or changes.keys() - keys:
+            raise HTTPException(400)
+        for key, value in changes.items():
+            if isinstance(value, (dict, list)):
+                raise HTTPException(400)
+            if value is None:
+                current.pop(key, None)
+            else:
+                current[key] = value
+        temp = local("default-settings.json.tmp")
+        with temp.open("x", encoding="utf8") as stream:
+            stream.write(json.dumps(current, ensure_ascii=False, indent=2) + "\n")
+        temp.replace(ROOT / "default-settings.json")
+        return Response(status_code=204)
+
+    @app.put("/notes/{owner}/{key}/{page}.json")
+    async def save(owner: str, key: str, page: str, request: Request):
+        if owner != user or page not in books.get(key, {}).get("files", {}):
+            raise HTTPException(403)
+        path = note_path(user, key, page)
+        body = await read_changes(request)
+        try:
             notes = body["notes"]
             if not isinstance(notes, list) or not all(map(valid, notes)):
                 raise HTTPException(400)
@@ -284,7 +322,8 @@ if __name__ == "__main__":
     if any(folder.is_relative_to(ROOT / "dist") for folder in (BOOK, NOTES)):
         parser.error("配置和笔记不能存放在 dist 中")
     books, settings, title = catalog(args.volume, config)
-    settings["disablePdf"] = args.no_pdf or settings.get("disablePdf") is True
+    defaults = {} if args.export else preferences() or {}
+    settings["disablePdf"] = args.no_pdf or defaults.get("disablePdf", settings.get("disablePdf")) is True
     if not args.export and not settings["disablePdf"]:
         books = {key: book for key, book in books.items()
                  if not book.get("pdf") or (BOOK / book["pdf"]).is_file()}

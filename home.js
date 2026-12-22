@@ -1,13 +1,54 @@
 import { t, setupLanguage } from "./i18n.js";
 export const root = new URL("./", import.meta.url);
 const response = await fetch(new URL("mew-reader.json", root), { cache: "no-store" });
-const { title, volumes: entries, user, settings = {} } = await response.json();
+const { title, volumes: entries, user, preferences, settings = {} } = await response.json();
 export { user, settings };
+const storageKey = key => "portablePdfReader." + ({ invert: "inverted", splitView: "open" }[key] || key);
+
+export function preference(key, fallback = settings[key]) {
+  if (preferences) return preferences[key] ?? fallback;
+  const value = localStorage.getItem(storageKey(key));
+  if (value == null) return fallback;
+  return typeof fallback === "boolean" ? value === "1" : value;
+}
+
+let changes = {};
+let timer;
+async function flushPreferences() {
+  clearTimeout(timer);
+  if (!Object.keys(changes).length) return;
+  const body = JSON.stringify(changes);
+  changes = {};
+  try {
+    const result = await fetch(new URL("default-settings.json", root), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body, keepalive: true
+    });
+    if (!result.ok) throw Error(result.status);
+  } catch (error) {
+    console.error(error);
+    alert(t("设置保存失败"));
+  }
+}
+if (preferences) window.addEventListener("pagehide", flushPreferences);
+
+export function setPreference(key, value) {
+  if (!preferences) {
+    if (value == null) localStorage.removeItem(storageKey(key));
+    else localStorage.setItem(storageKey(key), typeof value === "boolean" ? Number(value) : value);
+    return;
+  }
+  if (preferences[key] === value) return;
+  if (value == null) delete preferences[key];
+  else preferences[key] = value;
+  changes[key] = value;
+  clearTimeout(timer);
+  timer = setTimeout(flushPreferences, 150);
+}
 export const volumes = Object.create(null);
 const theme = document.querySelector("[data-theme]");
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
-  const mode = localStorage.getItem("portablePdfReader.theme") || settings.theme;
+  const mode = preference("theme");
   const dark = mode === "dark" || (mode !== "light" && systemDark.matches);
   document.documentElement.classList.toggle("dark", dark);
   theme.setAttribute("aria-pressed", String(dark));
@@ -15,7 +56,7 @@ function applyTheme() {
   theme.textContent = dark ? "☀" : "☾";
 }
 theme.onclick = () => {
-  localStorage.setItem("portablePdfReader.theme", document.documentElement.classList.contains("dark") ? "light" : "dark");
+  setPreference("theme", document.documentElement.classList.contains("dark") ? "light" : "dark");
   applyTheme();
 };
 systemDark.onchange = applyTheme;

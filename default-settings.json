@@ -1,0 +1,13 @@
+{
+  "theme": "auto",
+  "brightness": 100,
+  "paper": "#ffffff",
+  "ink": "#000000",
+  "invert": false,
+  "horizontal": false,
+  "splitView": false,
+  "scale": "page-width",
+  "readingMode": "continuous",
+  "textPercent": 53,
+  "disablePdf": false
+}

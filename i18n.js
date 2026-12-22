@@ -73,6 +73,7 @@ const messages = {
   "全屏阅读": ["Read full screen", "Im Vollbild lesen"],
   "退出全屏": ["Exit full screen", "Vollbild beenden"],
   "正文": ["Text", "Text"],
+  "设置保存失败": ["Could not save settings", "Einstellungen konnten nicht gespeichert werden"],
   "连续阅读": ["Continuous", "Fortlaufend"],
   "按文件阅读": ["File by file", "Dateiweise"],
   "隐藏正文": ["Hide text", "Text ausblenden"],
