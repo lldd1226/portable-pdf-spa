@@ -288,7 +288,7 @@ function noteButton({ owner, note, open }, mark, showOwner) {
 }
 
 function highlightNotes() {
-  const all = current.all && !current.editing;
+  const all = !user || (current.all && !current.editing);
   for (const color of colors) CSS.highlights.get(color).clear();
   for (const mark of current.marks) {
     mark.visible = all ? mark.entries : mark.mine;
