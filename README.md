@@ -74,7 +74,7 @@ python server.py --config "D:\书库\文集\阅读.json" --notes "E:\我的笔�
 
 ## 用 Git 分享批注
 
-建议各自用唯一的 Git 用户名启动。省略 --user 时写到 local 子目录。项目仅默认忽略自身的 notes/local/，外部仓库需自行配置忽略规则。每位作者每页只写一个 UTF-8 文件，例如 `notes/alice/6/31.json`。只保存 id、正文起点、选中原文、笔记和颜色。正文位置按 DOM 文本的 UTF-16 偏移计算。正文变化后尝试唯一原文匹配，无法定位的笔记仍可在列表读取。
+个人使用时可以省略 `--user`，批注默认保存在 `notes/local/`。需要分享时，把 `local` 子目录改成一个与其他作者不重复的名字，例如 `notes/alice/`，即可按作者区分已有批注。若要继续编辑这些批注，请用 `--user alice` 重启服务。项目仅默认忽略自身的 notes/local/，外部仓库需自行配置忽略规则。每位作者每页只写一个 UTF-8 文件，例如 `notes/alice/6/31.json`。只保存 id、正文起点、选中原文、笔记和颜色。正文位置按 DOM 文本的 UTF-16 偏移计算。正文变化后尝试唯一原文匹配，无法定位的笔记仍可在列表读取。
 
 ```powershell
 git add -- notes/alice
@@ -119,6 +119,8 @@ In `mew-reader.json`, configure a single volume or a library with a `volumes` ar
 
 Select a passage to add a note or leave the note blank to highlight it. The text shows your annotations by default. Opening the annotations panel shows all authors’ annotations for the page. You can edit and delete your own annotations and read those of other authors. With `--user alice`, notes are stored in per-page UTF-8 JSON files such as `notes/alice/6/31.json`. Commit or share your author directory with Git and sync before editing the same page on multiple devices.
 
+By default, notes are saved in `notes/local/`. When you want to share them, rename the `local` subdirectory to a unique author name, such as `alice`, so readers can distinguish your existing notes from those of other authors. To continue editing those notes, restart the server with `--user alice`.
+
 ### Export a read-only site
 
 ```powershell
@@ -147,6 +149,8 @@ Starten Sie einen der beiden Server mit `node server.js --user alice` oder `pyth
 In `mew-reader.json` können Sie einen einzelnen Band oder eine Bibliothek mit mehreren Bänden im Array `volumes` konfigurieren. Geben Sie jedem Band eine eindeutige, dauerhafte `id` und legen Sie mit `htmlRoot` und `pagePattern` fest, welche HTML-Dateien als Buchseiten eingelesen werden. `pdf`, `toc` und `css` sind optional. Die Seitenzahlen sollten mit den Seitenbezeichnungen im PDF übereinstimmen. Legen Sie die HTML- und PDF-Dateien Ihrer Bücher in der lokalen Kopie des Repositorys ab. Mit `--config` und `--notes` wählen Sie eine andere Konfigurationsdatei und ein anderes Notizverzeichnis. Siehe [Konfigurationsbeispiel](#书库配置).
 
 Markieren Sie eine Textstelle, um eine Notiz hinzuzufügen. Ein leeres Notizfeld erzeugt eine reine Hervorhebung. Im Text erscheinen standardmäßig Ihre eigenen Anmerkungen. Wenn Sie die Anmerkungsleiste öffnen, sehen Sie die Anmerkungen aller Personen auf der Seite. Eigene Anmerkungen lassen sich bearbeiten und löschen. Anmerkungen anderer sind schreibgeschützt. Mit `--user alice` werden die Notizen seitenweise als UTF-8-JSON-Dateien gespeichert, etwa unter `notes/alice/6/31.json`. Teilen Sie Ihr Autorenverzeichnis über Git und synchronisieren Sie es, bevor Sie dieselbe Seite auf mehreren Geräten bearbeiten.
+
+Standardmäßig werden Notizen unter `notes/local/` gespeichert. Zum Teilen benennen Sie den Unterordner `local` um und wählen einen eindeutigen Autorennamen, etwa `alice`. So lassen sich Ihre vorhandenen Notizen von denen anderer Personen unterscheiden. Wenn Sie diese Notizen weiter bearbeiten möchten, starten Sie den Server mit `--user alice` neu.
 
 ### Statische Website mit Lesezugriff exportieren
 
