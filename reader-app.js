@@ -2,7 +2,7 @@ import { t, setupLanguage } from "./i18n.js";
 import { comparePages, user, volumes, root as ROOT } from "./home.js?v=5";
 import { DocumentModel, rectAtPoint } from "./document.js";
 import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=5";
-import { ReaderUI } from "./reader-ui.js?v=6";
+import { ReaderUI } from "./reader-ui.js?v=7";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
 const sourcePages = new Map();

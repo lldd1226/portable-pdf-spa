@@ -434,6 +434,19 @@ export class ReaderUI {
 
   async ensurePdfRuntime() {
     if (this.pdfRuntime) return this.pdfRuntime;
+    this.pdfStylesheet ??= new Promise((resolve, reject) => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = new URL("./vendor/pdfjs/web/pdf_viewer.css", import.meta.url).href;
+      link.onload = resolve;
+      link.onerror = () => {
+        link.remove();
+        this.pdfStylesheet = null;
+        reject(new Error(`Failed to load ${link.href}`));
+      };
+      document.head.prepend(link);
+    });
+    await this.pdfStylesheet;
     const pdfjs = await import(new URL("./vendor/pdfjs/build/pdf.js", import.meta.url));
     globalThis.pdfjsLib = pdfjs;
     const viewer = await import(new URL("./vendor/pdfjs/web/pdf_viewer.js", import.meta.url));

@@ -75,9 +75,9 @@ def manifest(books, settings, title, user, include=None, files=None):
 
 
 def assets(disable_pdf):
+    yield from APP
     if disable_pdf:
         return
-    yield from APP
     yield f"{PDFJS}/LICENSE"
     yield f"{PDFJS}/web/pdf_viewer.css"
     for name in ("build/pdf.mjs", "build/pdf.worker.mjs", "web/pdf_viewer.mjs"):
