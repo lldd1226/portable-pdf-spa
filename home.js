@@ -81,8 +81,10 @@ export function comparePages(a, b) {
 }
 
 const cards = document.querySelector("[data-volume-cards]");
-if (cards) setupLanguage();
-else {
+if (cards) {
+  document.querySelector(".volume-home h1").textContent = title || t("选择卷册");
+  setupLanguage();
+} else {
   const brand = document.querySelector(".brand");
   brand.textContent = brand.title = title || t("PDF网页对照阅读器");
 }

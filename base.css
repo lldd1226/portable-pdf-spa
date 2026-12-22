@@ -45,13 +45,6 @@ a {
   padding: 70px 28px;
 }
 
-.home-kicker {
-  color: var(--red);
-  font-weight: 800;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-}
-
 .volume-home h1 {
   font-family: var(--serif);
   font-size: clamp(36px, 6vw, 68px);
