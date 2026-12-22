@@ -7,7 +7,7 @@
   "horizontal": false,
   "splitView": false,
   "scale": "page-width",
-  "readingMode": "continuous",
+  "readingMode": "file",
   "textPercent": 53,
   "disablePdf": false
 }

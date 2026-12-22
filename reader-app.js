@@ -1,7 +1,7 @@
 import { t, setupLanguage } from "./i18n.js";
 import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=7";
 import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=4";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=18";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=19";
 import { ReaderUI } from "./reader-ui.js?v=13";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;

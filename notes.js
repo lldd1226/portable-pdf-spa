@@ -288,8 +288,8 @@ function highlightNotes() {
   const all = !user || (current.all && !current.editing);
   for (const color of colors) CSS.highlights.get(color).clear();
   for (const mark of current.marks) {
-    mark.visible = all ? mark.entries : mark.mine;
-    if (mark.visible.length) CSS.highlights.get(mark.color)?.add(mark.range);
+    mark.visible = all || mark.mine.length > 0;
+    if (mark.visible) CSS.highlights.get(mark.color)?.add(mark.range);
   }
 }
 
@@ -338,7 +338,7 @@ function render() {
     tag.dataset.color = note.color;
     tag.setAttribute("aria-label", t("查看 {} 条批注", entries.length) + " " + note.quote.slice(0, 24));
     if (entries.length > 1) tag.textContent = entries.length;
-    tag.onclick = () => showTip([mark], tag.getBoundingClientRect(), true, true);
+    tag.onclick = () => showTip([mark], tag.getBoundingClientRect(), true);
     pane.append(tag);
   }
   highlightNotes();
@@ -479,7 +479,7 @@ export function previewAt(event, fixed) {
   let anchor;
   if (!current || !getSelection().isCollapsed || event.target.closest("a")) return hideTip();
   for (const mark of current.marks) {
-    if (!mark.visible.length) continue;
+    if (!mark.visible) continue;
     const rect = rectAtPoint(mark.range, event);
     if (!rect) continue;
     anchor ||= rect;
@@ -501,7 +501,7 @@ function hideTip() {
   }
 }
 
-function showTip(marks, rect, fixed, fromTag = false) {
+function showTip(marks, rect, fixed) {
   hideTip();
   pinned = fixed;
   if (fixed) {
@@ -509,8 +509,7 @@ function showTip(marks, rect, fixed, fromTag = false) {
     if (pdfToggle.getAttribute("aria-pressed") === "true") current.matchText(marks[0].range);
   }
   tip.replaceChildren();
-  for (const { start, end, entries: all, visible, mine } of marks) {
-    const entries = fromTag ? all : visible;
+  for (const { start, end, entries, mine } of marks) {
     for (const entry of entries) tip.append(noteButton(entry, null, marks.length > 1 || entries.length > 1));
     if (user && !mine.length) {
       const button = document.createElement("button");
