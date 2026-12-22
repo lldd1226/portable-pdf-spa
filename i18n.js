@@ -63,6 +63,7 @@ const messages = {
   "链接": ["Link", "Link"],
   "全文": ["Full note", "Volltext"],
   "复制链接": ["Copy link", "Link kopieren"],
+  "系统选文": ["System selection", "Systemauswahl"],
   "复制内容": ["Copy text", "Text kopieren"],
   "PDF 显示": ["Show in PDF", "Im PDF zeigen"],
   "新增笔记": ["Add note", "Neue Notiz"],

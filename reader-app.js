@@ -1,7 +1,7 @@
 import { t, setupLanguage } from "./i18n.js";
 import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=5";
-import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=2";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=12";
+import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=3";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=14";
 import { ReaderUI, copyText } from "./reader-ui.js?v=11";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
@@ -372,6 +372,110 @@ const note = menu.querySelector("[data-add-note]");
 let anchor;
 let timer;
 let restoreFrame;
+const handles = document.querySelectorAll(".selection-handle");
+const systemSelection = textOptions.querySelector("[data-system-selection]");
+const coarse = matchMedia("(pointer: coarse)");
+let touchRange;
+let hold;
+let fixedEnd;
+function updateSelectionMode() {
+  dismissSelection();
+  getSelection().removeAllRanges();
+  systemSelection.hidden = !coarse.matches;
+  const custom = coarse.matches && systemSelection.ariaPressed !== "true";
+  document.body.classList.toggle("touch-selection", custom);
+  for (const target of [prose, stage, ...handles]) {
+    target.ontouchstart = custom ? startTouch : null;
+    target.ontouchmove = custom ? moveTouch : null;
+    target.ontouchend = custom ? finishTouch : null;
+    target.ontouchcancel = custom ? clearTouch : null;
+    target.oncontextmenu = custom ? suppressCallout : null;
+  }
+}
+systemSelection.onclick = () => {
+  systemSelection.ariaPressed = String(systemSelection.ariaPressed !== "true");
+  updateSelectionMode();
+};
+coarse.addEventListener("change", updateSelectionMode);
+updateSelectionMode();
+
+function clearTouch() {
+  clearTimeout(hold);
+  touchRange = fixedEnd = null;
+  CSS.highlights.delete("touch-selection");
+  for (const handle of handles) handle.hidden = true;
+}
+
+function textPoint(x, y) {
+  const caret = document.caretPositionFromPoint?.(x, y);
+  const range = caret ? document.createRange() : document.caretRangeFromPoint?.(x, y);
+  if (caret) range.setStart(caret.offsetNode, caret.offset);
+  if (range?.startContainer.nodeType !== Node.TEXT_NODE) return;
+  const parent = range.startContainer.parentElement;
+  if (!prose.contains(parent) && !parent.closest(".textLayer")) return;
+  return range;
+}
+
+function paintTouch(range) {
+  touchRange = range;
+  CSS.highlights.set("touch-selection", new Highlight(range));
+  const rects = range.getClientRects();
+  if (!rects.length) return;
+  handles.forEach((handle, i) => {
+    const rect = rects[i ? rects.length - 1 : 0];
+    handle.style.left = (i ? rect.right : rect.left) + "px";
+    handle.style.top = (i ? rect.bottom : rect.top) + "px";
+    handle.hidden = false;
+  });
+}
+
+function startTouch(event) {
+  if (event.touches.length !== 1) return clearTouch();
+  if (touchRange && event.target.matches(".selection-handle")) {
+    fixedEnd = touchRange.cloneRange();
+    fixedEnd.collapse(event.target === handles[1]);
+    hideMenu();
+    event.preventDefault();
+    return;
+  }
+  if (event.target.closest("a,button,input,textarea")) return;
+  const point = event.touches[0];
+  hold = setTimeout(() => {
+    const range = wordAt(textPoint(point.clientX, point.clientY), point);
+    if (!range) return;
+    state.model?.clear();
+    paintTouch(range);
+    fixedEnd = range;
+  }, 400);
+}
+
+function moveTouch(event) {
+  clearTimeout(hold);
+  if (!fixedEnd || event.touches.length !== 1) return;
+  event.preventDefault();
+  const point = event.touches[0];
+  const offset = event.target === handles[0] ? 22 : event.target === handles[1] ? -22 : 0;
+  const end = textPoint(point.clientX, point.clientY + offset);
+  if (!end || prose.contains(end.startContainer) !== prose.contains(fixedEnd.startContainer)) return;
+  const range = fixedEnd.cloneRange();
+  const side = range.comparePoint(end.startContainer, end.startOffset);
+  if (side < 0) range.setStart(end.startContainer, end.startOffset);
+  if (side > 0) range.setEnd(end.startContainer, end.startOffset);
+  if (!range.collapsed) paintTouch(range);
+}
+
+function finishTouch(event) {
+  clearTimeout(hold);
+  if (!fixedEnd) return;
+  fixedEnd = null;
+  event.preventDefault();
+  showSelection(touchRange);
+}
+
+function suppressCallout(event) {
+  if (!event.target.closest("a")) event.preventDefault();
+}
+
 function hideMenu() {
   clearTimeout(timer);
   timer = null;
@@ -381,12 +485,13 @@ menu.onmousedown = event => event.preventDefault();
 menu.onclick = event => {
   const button = event.target.closest("button");
   if (!button) return;
-  hideMenu();
+  const selected = touchRange;
+  dismissSelection();
   if (button === copy) {
     const selection = getSelection();
-    if (selection.isCollapsed) return;
-    const text = selection.toString();
-    let range = selection.getRangeAt(0);
+    if (!selected && selection.isCollapsed) return;
+    let range = selected || selection.getRangeAt(0);
+    const text = range.toString();
     if (stage.contains(range.commonAncestorContainer) && anchor?.quote === text.trim()) {
       range = state.model.html.range(anchor.start, anchor.start + anchor.quote.length) || range;
     }
@@ -402,13 +507,13 @@ menu.onclick = event => {
   }
 };
 document.addEventListener("pointerdown", event => {
-  if (menu.contains(event.target)) return;
-  hideMenu();
+  if (menu.contains(event.target) || event.target.matches(".selection-handle")) return;
+  dismissSelection();
   cancelAnimationFrame(restoreFrame);
   if (event.pointerType !== "touch") releaseSelection(event);
 });
 document.addEventListener("click", event => {
-  if (event.pointerType === "touch") releaseSelection(event);
+  if (event.pointerType === "touch" && systemSelection.ariaPressed !== "true") releaseSelection(event);
 }, true);
 function releaseSelection(event) {
   if (event.button !== 0 || event.shiftKey || !(pane.contains(event.target) || stage.contains(event.target))) return;
@@ -420,12 +525,16 @@ function releaseSelection(event) {
   state.model?.clear();
   anchor = null;
 }
-document.addEventListener("contextmenu", hideMenu);
-document.addEventListener("keydown", event => { if (event.key === "Escape") hideMenu(); });
-window.addEventListener("resize", hideMenu);
+function dismissSelection() {
+  hideMenu();
+  clearTouch();
+}
+document.addEventListener("contextmenu", event => { if (!event.defaultPrevented) hideMenu(); });
+document.addEventListener("keydown", event => { if (event.key === "Escape") dismissSelection(); });
+window.addEventListener("resize", dismissSelection);
 document.addEventListener("scroll", event => {
-  const source = stage.contains(getSelection().anchorNode) ? stage : pane;
-  if (event.target === document || event.target === source) hideMenu();
+  const source = stage.contains(touchRange?.startContainer || getSelection().anchorNode) ? stage : pane;
+  if (event.target === document || event.target === source) dismissSelection();
 }, true);
 
 prose.addEventListener("click", event => {
@@ -438,9 +547,18 @@ prose.addEventListener("click", event => {
     return navigate(state.volume, link.dataset.page);
   }
   previewAt(event, true);
+  if (event.defaultPrevented || !event.detail || event.target.closest("button,input")) return;
+  if (coarse.matches) {
+    if (systemSelection.ariaPressed === "true") return;
+    const range = wordAt(textPoint(event.clientX, event.clientY), event);
+    if (range) {
+      paintTouch(range);
+      showSelection(range);
+    }
+    return;
+  }
   const selection = getSelection();
-  if (event.defaultPrevented || !event.detail || event.target.closest("button,input") ||
-      !prose.contains(selection.anchorNode)) return;
+  if (!prose.contains(selection.anchorNode)) return;
   if (!selection.isCollapsed) {
     const range = selection.getRangeAt(0).cloneRange();
     restoreFrame = requestAnimationFrame(() => {
@@ -451,34 +569,42 @@ prose.addEventListener("click", event => {
     });
     return;
   }
-  const node = selection.anchorNode;
-  if (node.nodeType !== Node.TEXT_NODE) return;
-  const word = new Intl.Segmenter(prose.lang, { granularity: "word" })
-    .segment(node.data).containing(selection.anchorOffset);
-  if (!word?.isWordLike) return;
-  const range = document.createRange();
-  range.setStart(node, word.index);
-  range.setEnd(node, word.index + word.segment.length);
-  if (!rectAtPoint(range, event)) return;
+  const range = wordAt(selection.getRangeAt(0), event);
+  if (!range) return;
   selection.removeAllRanges();
   selection.addRange(range);
 });
 
+function wordAt(point, event) {
+  const node = point?.startContainer;
+  if (node?.nodeType !== Node.TEXT_NODE) return;
+  const word = new Intl.Segmenter(prose.lang, { granularity: "word" })
+    .segment(node.data).containing(Math.min(point.startOffset, node.length - 1));
+  if (!word?.isWordLike) return;
+  const range = document.createRange();
+  range.setStart(node, word.index);
+  range.setEnd(node, word.index + word.segment.length);
+  if (rectAtPoint(range, event)) return range;
+}
+
 document.addEventListener("selectionchange", event => {
   // Page input updates also bubble here while the old text selection is still live.
-  if (event.target === document) showSelection();
+  if (event.target === document && !coarse.matches) showSelection();
 });
-function showSelection() {
+function showSelection(range) {
   hideMenu();
-  const selection = getSelection();
-  if (!state.model || !selection.rangeCount || selection.isCollapsed) return;
-  const range = selection.getRangeAt(0);
+  if (!state.model) return;
+  if (!range) {
+    const selection = getSelection();
+    if (selection.isCollapsed) return;
+    range = selection.getRangeAt(0);
+  }
   const parent = range.commonAncestorContainer;
   const reverse = stage.contains(parent);
   if (reverse) anchor = state.model.selectPdf(range);
   else if (prose.contains(parent)) anchor = selectText(range);
   else return;
-  if (!selection.toString().trim()) return;
+  if (!range.toString().trim()) return;
   pdf.hidden = !anchor || !ui.source || reverse;
   note.hidden = !user || !anchor;
   timer = setTimeout(() => positionMenu(range, reverse ? stage : pane), 140);
@@ -491,10 +617,15 @@ function positionMenu(range, source) {
   const bottom = Math.min(innerHeight, bounds.bottom);
   if (rect.bottom <= top || rect.top >= bottom || !rect.height) return;
   menu.hidden = false;
-  const x = rect.left + (rect.width - menu.offsetWidth) / 2;
-  const y = rect.top - menu.offsetHeight - 8;
-  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + "px";
-  menu.style.top = Math.max(top, Math.min(y >= top ? y : rect.bottom + 8, bottom - menu.offsetHeight)) + "px";
+  const width = menu.offsetWidth;
+  const height = menu.offsetHeight;
+  const x = rect.left + (rect.width - width) / 2;
+  const gap = touchRange ? 36 : 8;
+  const above = rect.top - height - gap;
+  const below = rect.bottom + gap;
+  const useTop = above >= top || (below + height > bottom && rect.top - top > bottom - rect.bottom);
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + "px";
+  menu.style.top = Math.max(top, Math.min(useTop ? above : below, bottom - height)) + "px";
 }
 
 setupLanguage(canCloseNotes);

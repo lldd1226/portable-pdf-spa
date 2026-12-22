@@ -17,11 +17,29 @@ node server.js --user alice
 ## 本机阅读
 
 ```powershell
-python server.py --user alice
+python server.py --host 127.0.0.1 --user alice
 ```
 
-打开 [书库](http://127.0.0.1:8000/) 或 [第六卷第 31 页](http://127.0.0.1:8000/book/?v=6&p=31)。可用 `--port 8100` 改端口。只绑定本机回环地址。作者名是本机写入目录标识，没有账户认证。请只加载可信的书籍 HTML，不要对外暴露写服务。
+打开 [书库](http://127.0.0.1:8000/) 或 [第六卷第 31 页](http://127.0.0.1:8000/book/?v=6&p=31)。可用 `--port 8100` 改端口。
 
+### 监听地址与访问安全
+
+Python 和 Node.js 都可用 `--host` 指定监听地址。Node.js 还支持环境变量 `HOST`，命令行参数优先。修改后重启服务。
+
+| 使用范围 | 启动参数 | 访问方式 |
+| --- | --- | --- |
+| 仅本机 | `--host 127.0.0.1` | 在本机打开 `http://127.0.0.1:8000/` |
+| 指定网卡 | `--host 192.168.1.20` | 将示例 IP 换成服务器实际的局域网 IP，其他设备打开 `http://192.168.1.20:8000/` |
+| 所有 IPv4 网卡（默认） | `--host 0.0.0.0` | 用服务器实际 IP 或域名访问 |
+
+**服务没有账户认证。** 能访问服务的人都能读取书籍和笔记，也能修改或删除当前作者（`--user`，默认 `local`）的笔记。其他作者的笔记只读。指定监听地址不能限制哪些客户端可以连接。
+
+- 仅自己使用时，运行 `python server.py --host 127.0.0.1 --user alice` 或 `node server.js --host 127.0.0.1 --user alice`。
+- 局域网共享时，用防火墙仅允许可信设备或网段访问服务端口。只加载可信的书籍 HTML，并定期备份笔记目录。
+- 公网共享时，建议将后端绑定到同机回环地址，只通过启用 HTTPS 和身份认证的反向代理开放访问。代理须保留原始 `Host`（含非默认端口）。避免将后端端口直接映射到公网。
+- 只需分享阅读时，可发布[只读静态站点](#生成只读站点)，导出前确认要公开的笔记范围。
+
+- 触屏上轻点正文可选词，长按正文或 PDF 文字后拖动可选段，松手后可拖动两端手柄微调。要用浏览器自带菜单，请在「正文」中开启「系统选文」后重新长按。此时阅读器选文菜单暂停显示，再点一次即可切回。刷新页面后恢复默认。
 - 选取正文后点「新增笔记」，可扩展到整句、换色、写笔记，留空只高亮。选中笔记文字后点 B / I 或按 Ctrl / Cmd + B / I，可插入 **粗体**、*斜体* 标记。编辑时显示星号，列表和悬停预览显示排版。只支持单行星号强调，HTML 按纯文本显示。
 - 平时正文只显示自己的批注。点「批注」打开整页列表后，正文和列表显示所有作者的批注，按钮数字为全页批注总数。同一区段共用一段引文和一个页边图标，正文优先采用自己的高亮色。悬停或单击高亮可一起预览该处的批注。点列表中的单条批注可查看原文，自己的批注可修改、删除，其他作者的批注只读。
 - 桌面点「正文」「PDF」「批注」开关各栏，PDF 和批注共用右栏。拖动分隔条或聚焦后按左右键调整宽度。关闭正文可单独查看右栏，关闭最后一栏自动回到正文。右栏批注跟随原文滚动，密集批注依次下排。窄屏点「批注」从底部打开列表，优先显示当前阅读位置附近的笔记。点已有笔记可先查看，轻触输入框再编辑。桌面批注列表保持打开，单条笔记和手机面板可点外部收起，点 × 关闭批注，切换或关闭前会提示确认放弃未保存的修改。
@@ -98,7 +116,7 @@ git commit -m "第六卷阅读批注"
 
 每条记录包含 `id、start、quote、text、color`。start 是正文中的 UTF-16 偏移。新建记录还附带原文前后各最多 32 个 UTF-16 单元的 prefix、suffix，帮助正文变化后重定位。旧记录仍可读写。使用新格式前请重启本机服务。
 
-本机和静态站都通过 `mew-reader.json` 读取实际页表和每页作者列表，再按需 GET 对应 JSON。仅本机模式可 PUT 自己的页文件，请求体包含 previous 和 notes 两个数组。同一服务中旧版本写入返回 409，保留草稿供复制。删除最后一条批注后移除该页文件。
+动态服务和静态站都通过 `mew-reader.json` 读取实际页表和每页作者列表，再按需 GET 对应 JSON。连接动态服务的终端可 PUT 当前作者的页文件，请求体包含 previous 和 notes 两个数组。同一服务中旧版本写入返回 409，保留草稿供复制。删除最后一条批注后移除该页文件。
 
 ## 生成只读站点
 
@@ -124,7 +142,13 @@ Use Python 3.10+ or Node.js 22.16+ and a modern browser that supports CSS Custom
 
 Start either server with `node server.js --user alice` or `python server.py --user alice`. Before starting the Python server, install its dependencies with `python -m pip install "fastapi>=0.135.1" "starlette>=0.52.1" uvicorn`. The Node.js backend and Python static exporter use only their standard libraries. Both servers use the same options and directories. Run only one at a time when writing to the same notes directory.
 
-Open the [library](http://127.0.0.1:8000/) or go directly to [volume 6, page 31](http://127.0.0.1:8000/book/?v=6&p=31). Use `--port 8100` to change the port. The server listens on the loopback address. The author name identifies a local notes directory and provides no authentication. Load only trusted book HTML and keep the write-enabled server local.
+Open the [library](http://127.0.0.1:8000/) or go directly to [volume 6, page 31](http://127.0.0.1:8000/book/?v=6&p=31). Use `--port 8100` to change the port.
+
+**Network access and security.** Both servers listen on all IPv4 interfaces by default (`0.0.0.0`). Add `--host 127.0.0.1` for local use or `--host 192.168.1.20` with the server’s actual LAN address for sharing. In Node.js, `--host` overrides the `HOST` environment variable.
+
+There is no login. Anyone who can connect can read the books and notes and edit or delete the shared author’s notes (`--user`, default `local`). Other authors’ notes are read-only. Restrict clients with a firewall, load only trusted HTML and back up your notes. For internet access, keep the backend on loopback behind an authenticated HTTPS proxy on the same machine. Preserve the original `Host` including any nonstandard port. Do not expose the backend port directly.
+
+On touchscreens, tap a word in the text or press and drag in either pane. Drag the handles to adjust the selection. For the browser’s own menu, enable **Text → System selection** and long-press again. This replaces the reader menu until you switch back or reload.
 
 ### Set up books and share notes
 
@@ -149,13 +173,19 @@ Use `--no-pdf` when starting either server or exporting, or set `"disablePdf": t
 
 Der portable PDF-Reader zeigt HTML-Buchseiten neben den eingescannten PDF-Originalen an. Wenn Sie in einer Ansicht Text markieren, zeigt die andere Ansicht die entsprechende Passage. Sie können Textstellen hervorheben, Notizen hinzufügen und geteilte Anmerkungen anderer lesen. Für den PDF-Abgleich ist eine nutzbare Textebene erforderlich. OCR-Fehler können die Zuordnung beeinträchtigen.
 
+Tippen Sie auf ein Wort im Text oder drücken Sie in einer der beiden Ansichten länger und ziehen Sie den Finger über die Passage. Mit den Griffen passen Sie die Auswahl an. Für das Browsermenü aktivieren Sie **Text → Systemauswahl** und drücken erneut länger. Das Lesemenü erscheint wieder, wenn Sie die Option ausschalten oder die Seite neu laden.
+
 ### Lokal starten
 
 Vorausgesetzt werden Python ab Version 3.10 oder Node.js ab Version 22.16 sowie ein aktueller Browser mit Unterstützung für CSS Custom Highlight, CSS `@scope` und `Intl.Segmenter`. Installieren Sie PDF.js einmalig mit `npm install --omit=optional` im Stammverzeichnis des Repositorys. Der Reader und der statische Export kommen ohne CDN aus.
 
 Starten Sie einen der beiden Server mit `node server.js --user alice` oder `python server.py --user alice`. Installieren Sie für den Python-Server zuerst die Abhängigkeiten mit `python -m pip install "fastapi>=0.135.1" "starlette>=0.52.1" uvicorn`. Der Node.js-Server und der statische Export mit Python verwenden ausschließlich ihre Standardbibliotheken. Beide Server verwenden dieselben Optionen und Verzeichnisse. Wenn beide auf dasselbe Notizverzeichnis zugreifen, lassen Sie jeweils nur einen Server laufen.
 
-Öffnen Sie die [Bibliothek](http://127.0.0.1:8000/) oder direkt [Band 6, Seite 31](http://127.0.0.1:8000/book/?v=6&p=31). Mit `--port 8100` ändern Sie den Port. Der Server ist nur über die Loopback-Adresse erreichbar. Der Autorenname kennzeichnet ein lokales Notizverzeichnis und dient nicht zur Anmeldung. Laden Sie nur vertrauenswürdige HTML-Dateien und stellen Sie den Server mit Schreibzugriff nur lokal bereit.
+Öffnen Sie die [Bibliothek](http://127.0.0.1:8000/) oder direkt [Band 6, Seite 31](http://127.0.0.1:8000/book/?v=6&p=31). Mit `--port 8100` ändern Sie den Port.
+
+**Netzwerkzugriff und Sicherheit.** Beide Server lauschen standardmäßig auf allen IPv4-Schnittstellen (`0.0.0.0`). Verwenden Sie `--host 127.0.0.1` für den lokalen Betrieb oder `--host 192.168.1.20` mit der tatsächlichen LAN-Adresse des Servers für die Freigabe. Bei Node.js hat `--host` Vorrang vor der Umgebungsvariablen `HOST`.
+
+Es gibt keine Anmeldung. Wer Zugriff hat, kann alle Bücher und Notizen lesen und die Notizen des gemeinsamen Autors (`--user`, standardmäßig `local`) ändern oder löschen. Die Notizen anderer Autoren bleiben schreibgeschützt. Beschränken Sie den Zugriff per Firewall, laden Sie nur vertrauenswürdige HTML-Dateien und sichern Sie Ihre Notizen regelmäßig. Binden Sie für den Internetzugriff den Server an die Loopback-Adresse und nutzen Sie auf demselben Rechner einen HTTPS-Proxy mit Authentifizierung. Der Proxy muss den ursprünglichen `Host`-Header samt abweichender Portnummer beibehalten. Geben Sie den Backend-Port nicht direkt im Internet frei.
 
 ### Bücher einrichten und Notizen teilen
 

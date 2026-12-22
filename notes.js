@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
 import { user, root } from "./home.js?v=5";
 import { copyText } from "./reader-ui.js?v=11";
-import { rectAtPoint, rangeContent } from "./document.js?v=2";
+import { rectAtPoint, rangeContent } from "./document.js?v=3";
 
 const panel = document.querySelector("#notes");
 const list = panel.querySelector(".note-list");
@@ -387,7 +387,8 @@ async function save(remove) {
       const { start, quote } = note;
       const end = start + quote.length;
       const raw = context.model.html.raw;
-      note.id = crypto.randomUUID();
+      note.id = crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, "0")).join("");
       note.prefix = raw.slice(Math.max(0, start - 32), start).replace(/^[\uDC00-\uDFFF]/, "");
       note.suffix = raw.slice(end, end + 32).replace(/[\uD800-\uDBFF]$/, "");
     }

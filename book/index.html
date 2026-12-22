@@ -6,7 +6,7 @@
   <title>PDF网页对照阅读器</title>
   <link rel="stylesheet" href="../base.css?v=8">
   <link rel="stylesheet" data-book-css media="not all">
-  <link rel="stylesheet" href="../reader.css?v=21">
+  <link rel="stylesheet" href="../reader.css?v=23">
 </head>
 <body class="spa-pdf-reader text-only">
   <header class="site-header">
@@ -103,6 +103,8 @@
       </div>
     </aside>
   </main>
+  <div class="selection-handle" hidden></div>
+  <div class="selection-handle" hidden></div>
   <div id="selectionMenu" role="group" aria-label="选文操作" hidden>
     <button data-copy>复制内容</button>
     <button data-show-pdf>PDF 显示</button>
@@ -139,9 +141,10 @@
   <div id="text-options" popover>
     <button data-mode="continuous">连续阅读</button>
     <button data-mode="file">按文件阅读</button>
+    <button data-system-selection aria-pressed="false" hidden>系统选文</button>
     <button data-visibility hidden>隐藏正文</button>
   </div>
   <div class="footnote-popover" data-footnote-popover role="dialog" aria-label="脚注" aria-hidden="true"><div data-footnote-body></div><a href="#" data-footnote-jump>跳到对应脚注</a></div>
-  <script type="module" src="../reader-app.js?v=17"></script>
+  <script type="module" src="../reader-app.js?v=20"></script>
 </body>
 </html>

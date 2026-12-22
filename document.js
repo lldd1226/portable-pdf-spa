@@ -157,7 +157,8 @@ export class DocumentModel {
     this.source.connect(this.targetIndex);
     if (this.pending) return this.match(this.pending);
     const selection = getSelection();
-    if (this.selection && selection.rangeCount && selection.getRangeAt(0) === this.selection)
+    if (this.selection && (CSS.highlights.get("touch-selection")?.has(this.selection) ||
+        selection.rangeCount && selection.getRangeAt(0) === this.selection))
       this.selectPdf(this.selection);
   }
 

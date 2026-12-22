@@ -5,13 +5,14 @@ import { parseArgs, isDeepStrictEqual } from "node:util";
 import { pipeline } from "node:stream/promises";
 
 const { values: args } = parseArgs({ options: {
-  config: { type: "string" },
-  notes: { type: "string" },
-  user: { type: "string" },
-  port: { type: "string", default: "8000" },
-  volume: { type: "string", multiple: true, default: [] },
+  config: { type: "string", short: "c" },
+  notes: { type: "string", short: "n" },
+  user: { type: "string", short: "u" },
+  port: { type: "string", short: "p", default: "8000" },
+  volume: { type: "string", short: "v", multiple: true, default: [] },
   "no-pdf": { type: "boolean" },
-  export: { type: "boolean" }
+  export: { type: "boolean" },
+  host: {type: "string"}
 } });
 const root = import.meta.dirname;
 const configPath = path.resolve(args.config ?? path.join(root, "mew-reader.json"));
@@ -23,6 +24,7 @@ for (const dir of [bookRoot, notes]) {
 }
 console.log("书库", configPath, "\n笔记", notes);
 const port = Number(args.port);
+const host = args.host || process.env.HOST || "0.0.0.0";
 const idPattern = /^[\p{L}\p{N}_-]{1,64}$/u;
 const notePattern = /^notes\/([\p{L}\p{N}_-]+)\/([\p{L}\p{N}_-]+)\/([\p{L}\p{N}_-]{1,64})\.json$/u;
 const user = args.user ?? "local";
@@ -199,10 +201,10 @@ function valid(note) {
 
 async function save(req, name) {
   const host = req.headers.host;
-  if (![ "localhost:" + port, "127.0.0.1:" + port ].includes(host) ||
-      req.headers.origin !== "http://" + host) return 403;
   const match = notePattern.exec(name);
   if (!match && name !== preferenceFile) return 404;
+  if (!host || ![`http://${host}`, `https://${host}`].includes(req.headers.origin)) return 403;
+  if (!match && ![`http://localhost:${port}`, `http://127.0.0.1:${port}`].includes(req.headers.origin)) return 403;
   const size = Number(req.headers["content-length"]);
   if (!(size > 0 && size <= 2_000_000)) return 413;
   const chunks = [];
@@ -287,4 +289,4 @@ else createServer((req, res) => {
     console.error(error);
     res.writeHead(error instanceof URIError ? 400 : 500).end();
   });
-}).listen(port, "127.0.0.1", () => console.log("http://127.0.0.1:" + port + "/"));
+}).listen(port, host, () => console.log(`http://${host.includes(":") ? `[${host}]` : host}:${port}/`));

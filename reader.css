@@ -925,8 +925,34 @@ html:not(:fullscreen) [data-reader-fullscreen] path:last-child { display: none; 
   .pdf-pane, .pdf-reader-grid > .text-pane, .spa-pdf-reader { min-height: 0; }
 }
 
+body.touch-selection :is(.prose, .textLayer, .textLayer span) {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+::highlight(touch-selection) { background: rgba(45, 136, 240, .36); }
+.selection-handle {
+  position: fixed;
+  z-index: 47;
+  width: 40px;
+  height: 40px;
+  transform: translate(-50%, -10px);
+  touch-action: none;
+}
+.selection-handle::after {
+  content: "";
+  position: absolute;
+  inset: 10px;
+  border-radius: 0 50% 50%;
+  transform: rotate(45deg);
+  background: #2376cf;
+  box-shadow: 0 0 0 1px white;
+}
+.selection-handle:has(+ .selection-handle) { transform: translate(-50%, -30px) rotate(180deg); }
+
 #selectionMenu {
   position: fixed;
+  width: max-content;
   z-index: 48;
   display: flex;
   flex-wrap: wrap;

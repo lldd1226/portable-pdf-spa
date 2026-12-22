@@ -200,7 +200,7 @@ def valid(note):
             and re.fullmatch(r"[\w-]{1,64}", note["id"]))
 
 
-def serve(books, files, settings, title, user, origins, port):
+def serve(books, files, settings, title, user, host, port):
     import mimetypes
     import uvicorn
     from fastapi import FastAPI, HTTPException, Request
@@ -241,8 +241,8 @@ def serve(books, files, settings, title, user, origins, port):
         return response
 
     async def read_changes(request):
-        origin = f"http://{request.headers.get('host')}"
-        if origin not in origins or request.headers.get("origin") != origin:
+        authority = request.headers.get("host")
+        if not authority or request.headers.get("origin") not in (f"http://{authority}", f"https://{authority}"):
             raise HTTPException(403)
         try:
             length = int(request.headers.get("content-length", 0))
@@ -254,6 +254,8 @@ def serve(books, files, settings, title, user, origins, port):
 
     @app.put("/default-settings.json")
     async def save_preferences(request: Request):
+        if request.headers.get("origin") not in (f"http://localhost:{port}", f"http://127.0.0.1:{port}"):
+            raise HTTPException(403)
         changes = await read_changes(request)
         current = preferences()
         if current is None:
@@ -300,8 +302,7 @@ def serve(books, files, settings, title, user, origins, port):
         return Response(status_code=204)
 
     try:
-        uvicorn.run(app, host="127.0.0.1", port=port, proxy_headers=False,
-                    timeout_graceful_shutdown=1)
+        uvicorn.run(app, host=host, port=port, proxy_headers=False, timeout_graceful_shutdown=1)
     except KeyboardInterrupt:
         pass
 
@@ -315,6 +316,7 @@ if __name__ == "__main__":
     parser.add_argument("--volume","-v", action="append", default=[])
     parser.add_argument("--config","-c", type=Path, default=ROOT / "mew-reader.json")
     parser.add_argument("--notes","-n", type=Path, default=ROOT / "notes")
+    parser.add_argument("--host", type=str, default="0.0.0.0")
     args = parser.parse_args()
     config = args.config.resolve()
     BOOK = config.parent
@@ -335,6 +337,6 @@ if __name__ == "__main__":
         export(books, files, settings, title, args.user)
     else:
         user = args.user or "local"
-        origins = {f"http://{host}:{args.port}" for host in ("localhost", "127.0.0.1")}
-        print(f"http://127.0.0.1:{args.port}/", flush=True)
-        serve(books, files, settings, title, user, origins, args.port)
+        host = args.host
+        print(f"http://{host}:{args.port}/", flush=True)
+        serve(books, files, settings, title, user, host, args.port)
