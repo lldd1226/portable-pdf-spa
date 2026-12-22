@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
-import { user, root } from "./home.js?v=5";
-import { copyText } from "./reader-ui.js?v=12";
-import { rectAtPoint, rangeContent } from "./document.js?v=3";
+import { user, root } from "./home.js?v=7";
+import { copyText } from "./reader-ui.js?v=13";
+import { rectAtPoint, rangeContent } from "./document.js?v=4";
 
 const panel = document.querySelector("#notes");
 const list = panel.querySelector(".note-list");
@@ -305,7 +305,7 @@ function render() {
   const count = entries.length;
   panel.querySelector("[data-count]").textContent = count;
   toggle.querySelector("span").textContent = count || "";
-  toggle.title = count ? `${t("批注")} (${count})` : t("批注");
+  if (!toggle.hasAttribute("data-selection")) toggle.title = count ? `${t("批注")} (${count})` : t("批注");
   toggle.hidden = !user && !count;
 
   // Group by relocated offsets before creating one DOM range per passage.
@@ -434,7 +434,7 @@ document.addEventListener("click", event => {
   if (event.defaultPrevented || event.target.closest("#note-tip, .note-tag")) return;
   hideTip();
   if (panel.hidden || event.composedPath().includes(panel) ||
-      event.target.closest("[data-notes], [data-text], #text-options, .pane-splitter, [data-toggle-pdf], #selectionMenu")) return;
+      event.target.closest("[data-notes], [data-text], #text-options, .pane-splitter, [data-toggle-pdf]")) return;
   // Navigation already checks the draft before changing pages.
   if (event.target.closest(".reading-nav, #jump, #book-scroll, [data-prev], [data-next]")) return;
   if (!wide.matches) toggle.onclick();

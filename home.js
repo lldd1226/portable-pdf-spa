@@ -1,7 +1,8 @@
 import { t, setupLanguage } from "./i18n.js";
 export const root = new URL("./", import.meta.url);
 const response = await fetch(new URL("mew-reader.json", root), { cache: "no-store" });
-const { title, volumes: entries, user, preferences, settings = {} } = await response.json();
+const { title, volumes: entries, user, preferences: shared, settings = {} } = await response.json();
+const preferences = location.protocol === "http:" && ["localhost", "127.0.0.1"].includes(location.hostname) && shared;
 export { user, settings };
 const storageKey = key => "portablePdfReader." + ({ invert: "inverted", splitView: "open" }[key] || key);
 

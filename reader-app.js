@@ -1,8 +1,8 @@
 import { t, setupLanguage } from "./i18n.js";
-import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=5";
-import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=3";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=15";
-import { ReaderUI, copyText } from "./reader-ui.js?v=12";
+import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=7";
+import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=4";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=18";
+import { ReaderUI } from "./reader-ui.js?v=13";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
 const sourcePages = new Map();
@@ -260,6 +260,7 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
     }
     if (pageDoc !== state.active) {
       state.active?.node.removeAttribute("aria-current");
+      setSelectionActions(null);
       state.active = pageDoc;
       pageDoc.node.setAttribute("aria-current", "page");
       prose.lang = pageDoc.node.lang;
@@ -365,157 +366,51 @@ function selectText(range, openPane) {
   return state.model.select(range);
 }
 
-const menu = document.querySelector("#selectionMenu");
-const copy = menu.querySelector("[data-copy]");
-const pdf = menu.querySelector("[data-show-pdf]");
-const note = menu.querySelector("[data-add-note]");
+const footer = document.querySelector(".page-footer");
+const pdf = footer.querySelector("[data-toggle-pdf]");
+const note = footer.querySelector("[data-notes]");
+const coarse = matchMedia("(pointer: coarse)");
 let anchor;
 let timer;
 let restoreFrame;
-const handles = document.querySelectorAll(".selection-handle");
-const systemSelection = textOptions.querySelector("[data-system-selection]");
-const coarse = matchMedia("(pointer: coarse)");
-let touchRange;
-let hold;
-let fixedEnd;
-function updateSelectionMode() {
-  dismissSelection();
-  getSelection().removeAllRanges();
-  systemSelection.hidden = !user || !coarse.matches;
-  const custom = !systemSelection.hidden && systemSelection.ariaPressed !== "true";
-  document.body.classList.toggle("touch-selection", custom);
-  for (const target of [prose, stage, ...handles]) {
-    target.ontouchstart = custom ? startTouch : null;
-    target.ontouchmove = custom ? moveTouch : null;
-    target.ontouchend = custom ? finishTouch : null;
-    target.ontouchcancel = custom ? clearTouch : null;
-    target.oncontextmenu = custom ? suppressCallout : null;
-  }
-}
-systemSelection.onclick = () => {
-  systemSelection.ariaPressed = String(systemSelection.ariaPressed !== "true");
-  updateSelectionMode();
-};
-coarse.addEventListener("change", updateSelectionMode);
-updateSelectionMode();
 
-function clearTouch() {
-  clearTimeout(hold);
-  touchRange = fixedEnd = null;
-  CSS.highlights.delete("touch-selection");
-  for (const handle of handles) handle.hidden = true;
+function setSelectionActions(selected, reverse = false) {
+  anchor = selected;
+  const count = note.querySelector("span").textContent;
+  const writing = selected && user;
+  note.toggleAttribute("data-selection", !!writing);
+  pdf.toggleAttribute("data-selection", !!selected && !!ui.source && !reverse);
+  note.ariaLabel = t(writing ? "新增笔记" : "批注");
+  note.title = !writing && count ? `${note.ariaLabel} (${count})` : note.ariaLabel;
 }
 
-function textPoint(x, y) {
-  const caret = document.caretPositionFromPoint?.(x, y);
-  const range = caret ? document.createRange() : document.caretRangeFromPoint?.(x, y);
-  if (caret) range.setStart(caret.offsetNode, caret.offset);
-  if (range?.startContainer.nodeType !== Node.TEXT_NODE) return;
-  const parent = range.startContainer.parentElement;
-  if (!prose.contains(parent) && !parent.closest(".textLayer")) return;
-  return range;
-}
-
-function paintTouch(range) {
-  touchRange = range;
-  CSS.highlights.set("touch-selection", new Highlight(range));
-  const rects = range.getClientRects();
-  if (!rects.length) return;
-  handles.forEach((handle, i) => {
-    const rect = rects[i ? rects.length - 1 : 0];
-    handle.style.left = (i ? rect.right : rect.left) + "px";
-    handle.style.top = (i ? rect.bottom : rect.top) + "px";
-    handle.hidden = false;
-  });
-}
-
-function startTouch(event) {
-  if (event.touches.length !== 1) return clearTouch();
-  if (touchRange && event.target.matches(".selection-handle")) {
-    fixedEnd = touchRange.cloneRange();
-    fixedEnd.collapse(event.target === handles[1]);
-    hideMenu();
-    event.preventDefault();
-    return;
-  }
-  if (event.target.closest("a,button,input,textarea")) return;
-  const point = event.touches[0];
-  hold = setTimeout(() => {
-    const range = wordAt(textPoint(point.clientX, point.clientY), point);
-    if (!range) return;
-    state.model?.clear();
-    paintTouch(range);
-    fixedEnd = range;
-  }, 400);
-}
-
-function moveTouch(event) {
-  clearTimeout(hold);
-  if (!fixedEnd || event.touches.length !== 1) return;
-  event.preventDefault();
-  const point = event.touches[0];
-  const offset = event.target === handles[0] ? 22 : event.target === handles[1] ? -22 : 0;
-  const end = textPoint(point.clientX, point.clientY + offset);
-  if (!end || prose.contains(end.startContainer) !== prose.contains(fixedEnd.startContainer)) return;
-  const range = fixedEnd.cloneRange();
-  const side = range.comparePoint(end.startContainer, end.startOffset);
-  if (side < 0) range.setStart(end.startContainer, end.startOffset);
-  if (side > 0) range.setEnd(end.startContainer, end.startOffset);
-  if (!range.collapsed) paintTouch(range);
-}
-
-function finishTouch(event) {
-  clearTimeout(hold);
-  if (!fixedEnd) return;
-  fixedEnd = null;
-  event.preventDefault();
-  showSelection(touchRange);
-}
-
-function suppressCallout(event) {
-  if (!event.target.closest("a")) event.preventDefault();
-}
-
-function hideMenu() {
-  clearTimeout(timer);
-  timer = null;
-  menu.hidden = true;
-}
-menu.onmousedown = event => event.preventDefault();
-menu.onclick = event => {
-  const button = event.target.closest("button");
-  if (!button) return;
-  const selected = touchRange;
-  dismissSelection();
-  if (button === copy) {
-    const selection = getSelection();
-    if (!selected && selection.isCollapsed) return;
-    let range = selected || selection.getRangeAt(0);
-    const text = range.toString();
-    if (stage.contains(range.commonAncestorContainer) && anchor?.quote === text.trim()) {
-      range = state.model.html.range(anchor.start, anchor.start + anchor.quote.length) || range;
-    }
-    return copyText(button, text, rangeContent(range).html);
-  } else if (button === pdf) {
-    if (ui.pdfOpen) state.model.match(anchor);
-    else selectText(state.model.html.range(anchor.start, anchor.start + anchor.quote.length),
-      () => document.querySelector("[data-toggle-pdf]").click());
-    if (!ui.pdfOpen) return;
-    if (matchMedia("(max-width: 820px)").matches) stage.parentElement.scrollIntoView({ block: "center" });
-  } else if (button === note) {
-    addNote(anchor);
-  }
-};
-document.addEventListener("pointerdown", event => {
-  if (menu.contains(event.target) || event.target.matches(".selection-handle")) return;
-  dismissSelection();
-  cancelAnimationFrame(restoreFrame);
-  if (event.pointerType !== "touch") releaseSelection(event);
+footer.addEventListener("mousedown", event => {
+  if (event.target.closest("[data-selection]")) event.preventDefault();
 });
-document.addEventListener("click", event => {
-  if (event.pointerType === "touch" && document.body.classList.contains("touch-selection")) releaseSelection(event);
+footer.addEventListener("click", event => {
+  const button = event.target.closest("[data-selection]");
+  if (!button || (button === pdf && ui.pdfOpen) || getSelection().isCollapsed) return;
+  event.stopPropagation();
+  if (button === note) return addNote(anchor);
+  selectText(getSelection().getRangeAt(0), () => pdf.onclick());
 }, true);
-function releaseSelection(event) {
+
+for (const source of [prose, stage]) source.addEventListener("copy", event => {
+  const selection = getSelection();
+  if (selection.isCollapsed || !event.clipboardData || event.defaultPrevented) return;
+  let range = selection.getRangeAt(0);
+  const text = range.toString();
+  if (stage.contains(range.commonAncestorContainer) && anchor?.quote === text.trim()) {
+    range = state.model.html.range(anchor.start, anchor.start + anchor.quote.length) || range;
+  } else if (!prose.contains(range.commonAncestorContainer)) return;
+  event.clipboardData.setData("text/plain", text);
+  event.clipboardData.setData("text/html", rangeContent(range).html.innerHTML);
+  event.preventDefault();
+});
+
+document.addEventListener("pointerdown", event => {
+  cancelAnimationFrame(restoreFrame);
+  if (event.pointerType === "touch") return;
   if (event.button !== 0 || event.shiftKey || !(pane.contains(event.target) || stage.contains(event.target))) return;
   const selection = getSelection();
   if (!selection.isCollapsed) {
@@ -523,19 +418,10 @@ function releaseSelection(event) {
     selection.removeAllRanges();
   }
   state.model?.clear();
-  anchor = null;
-}
-function dismissSelection() {
-  hideMenu();
-  clearTouch();
-}
-document.addEventListener("contextmenu", event => { if (!event.defaultPrevented) hideMenu(); });
-document.addEventListener("keydown", event => { if (event.key === "Escape") dismissSelection(); });
-window.addEventListener("resize", dismissSelection);
-document.addEventListener("scroll", event => {
-  const source = stage.contains(touchRange?.startContainer || getSelection().anchorNode) ? stage : pane;
-  if (event.target === document || event.target === source) dismissSelection();
-}, true);
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && anchor) getSelection().removeAllRanges();
+});
 
 prose.addEventListener("click", event => {
   if (event.defaultPrevented) return;
@@ -548,15 +434,7 @@ prose.addEventListener("click", event => {
   }
   previewAt(event, true);
   if (event.defaultPrevented || !event.detail || event.target.closest("button,input")) return;
-  if (coarse.matches) {
-    if (!document.body.classList.contains("touch-selection")) return;
-    const range = wordAt(textPoint(event.clientX, event.clientY), event);
-    if (range) {
-      paintTouch(range);
-      showSelection(range);
-    }
-    return;
-  }
+  if (coarse.matches) return;
   const selection = getSelection();
   if (!prose.contains(selection.anchorNode)) return;
   if (!selection.isCollapsed) {
@@ -565,7 +443,7 @@ prose.addEventListener("click", event => {
       if (selection.isCollapsed && range.startContainer.isConnected) {
         selection.removeAllRanges();
         selection.addRange(range);
-      } else if (menu.hidden && !timer) showSelection();
+      }
     });
     return;
   }
@@ -589,43 +467,25 @@ function wordAt(point, event) {
 
 document.addEventListener("selectionchange", event => {
   // Page input updates also bubble here while the old text selection is still live.
-  if (event.target === document && !coarse.matches) showSelection();
-});
-function showSelection(range) {
-  hideMenu();
-  if (!state.model) return;
-  if (!range) {
-    const selection = getSelection();
-    if (selection.isCollapsed) return;
-    range = selection.getRangeAt(0);
+  if (event.target !== document) return;
+  clearTimeout(timer);
+  if (getSelection().isCollapsed) {
+    if (coarse.matches && anchor) state.model?.clear();
+    return setSelectionActions(null);
   }
-  const parent = range.commonAncestorContainer;
-  const reverse = stage.contains(parent);
-  if (reverse) anchor = state.model.selectPdf(range);
-  else if (prose.contains(parent)) anchor = selectText(range);
-  else return;
-  if (!range.toString().trim()) return;
-  pdf.hidden = !anchor || !ui.source || reverse;
-  note.hidden = !user || !anchor;
-  timer = setTimeout(() => positionMenu(range, reverse ? stage : pane), 140);
-}
+  if (coarse.matches) {
+    setSelectionActions(null);
+    timer = setTimeout(showSelection, 140);
+  } else showSelection();
+});
 
-function positionMenu(range, source) {
-  const bounds = source.getBoundingClientRect();
-  const rect = range.getBoundingClientRect();
-  const top = Math.max(0, bounds.top);
-  const bottom = Math.min(innerHeight, bounds.bottom);
-  if (rect.bottom <= top || rect.top >= bottom || !rect.height) return;
-  menu.hidden = false;
-  const width = menu.offsetWidth;
-  const height = menu.offsetHeight;
-  const x = rect.left + (rect.width - width) / 2;
-  const gap = touchRange ? 36 : 8;
-  const above = rect.top - height - gap;
-  const below = rect.bottom + gap;
-  const useTop = above >= top || (below + height > bottom && rect.top - top > bottom - rect.bottom);
-  menu.style.left = Math.max(8, Math.min(x, innerWidth - width - 8)) + "px";
-  menu.style.top = Math.max(top, Math.min(useTop ? above : below, bottom - height)) + "px";
+function showSelection() {
+  const selection = getSelection();
+  if (!state.model || selection.isCollapsed) return setSelectionActions(null);
+  const range = selection.getRangeAt(0);
+  const parent = range.commonAncestorContainer;
+  if (stage.contains(parent)) return setSelectionActions(state.model.selectPdf(range), true);
+  setSelectionActions(prose.contains(parent) ? selectText(range) : null);
 }
 
 setupLanguage(canCloseNotes);

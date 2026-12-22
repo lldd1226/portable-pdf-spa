@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { comparePages, settings, preference, setPreference } from "./home.js?v=5";
+import { comparePages, settings, preference, setPreference } from "./home.js?v=7";
 
 const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 const defaults = {
