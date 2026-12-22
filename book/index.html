@@ -6,7 +6,7 @@
   <title>PDF网页对照阅读器</title>
   <link rel="stylesheet" href="../base.css?v=8">
   <link rel="stylesheet" data-book-css media="not all">
-  <link rel="stylesheet" href="../reader.css?v=24">
+  <link rel="stylesheet" href="../reader.css?v=29">
 </head>
 <body class="spa-pdf-reader text-only">
   <header class="site-header">
@@ -103,20 +103,16 @@
       </div>
     </aside>
   </main>
-  <div class="selection-handle" hidden></div>
-  <div class="selection-handle" hidden></div>
-  <div id="selectionMenu" role="group" aria-label="选文操作" hidden>
-    <button data-copy>复制内容</button>
-    <button data-show-pdf>PDF 显示</button>
-    <button data-add-note>新增笔记</button>
-  </div>
   <div id="note-tip" role="dialog" aria-label="笔记预览" hidden></div>
   <footer class="page-footer">
     <button data-prev disabled aria-label="上一页" title="上一页 (← / PageUp / Alt+←)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3 7 12l9 9"/></svg>
     </button>
     <button data-notes aria-expanded="false" hidden aria-label="批注" title="批注">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 3h14q3 0 3 3v9q0 3-3 3h-6l-6 4v-4H5q-3 0-3-3V6q0-3 3-3Z"/></svg>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path class="default-icon" fill="currentColor" d="M5 3h14q3 0 3 3v9q0 3-3 3h-6l-6 4v-4H5q-3 0-3-3V6q0-3 3-3Z"/>
+        <path class="selection-icon" d="M5 4h14q2 0 2 2v9q0 2-2 2h-6l-5 4v-4H5q-2 0-2-2V6q0-2 2-2ZM9 10.5h6m-3-3v6"/>
+      </svg>
       <span></span>
     </button>
     <button data-reader-fullscreen aria-label="全屏阅读" title="全屏阅读">
@@ -141,10 +137,9 @@
   <div id="text-options" popover>
     <button data-mode="continuous">连续阅读</button>
     <button data-mode="file">按文件阅读</button>
-    <button data-system-selection aria-pressed="false" hidden>系统选文</button>
     <button data-visibility hidden>隐藏正文</button>
   </div>
   <div class="footnote-popover" data-footnote-popover role="dialog" aria-label="脚注" aria-hidden="true"><div data-footnote-body></div><a href="#" data-footnote-jump>跳到对应脚注</a></div>
-  <script type="module" src="../reader-app.js?v=22"></script>
+  <script type="module" src="../reader-app.js?v=29"></script>
 </body>
 </html>
