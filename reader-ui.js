@@ -134,9 +134,18 @@ export class ReaderUI {
     });
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") this.closeFootnote();
-      if (!event.altKey || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.target.isContentEditable || event.target.closest("input, textarea, select, dialog, [role=separator], [popover]")) return;
+      if (!event.altKey && event.key.toLowerCase() === "g") {
+        event.preventDefault();
+        input.focus();
+        return;
+      }
+      const previous = event.key === "ArrowLeft" || (!event.altKey && event.key === "PageUp");
+      const next = event.key === "ArrowRight" || (!event.altKey && event.key === "PageDown");
+      if (!previous && !next) return;
       event.preventDefault();
-      this.actions.adjacent(event.key === "ArrowLeft" ? -1 : 1);
+      $(previous ? "[data-prev]" : "[data-next]").click();
     });
     window.addEventListener("resize", () => this.positionFootnote(), { passive: true });
     pane.addEventListener("scroll", () => this.positionFootnote(), { passive: true });

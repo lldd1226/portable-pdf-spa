@@ -132,6 +132,6 @@ a {
 .text-page { display: flow-root; }
 @media screen {
   /* Even a short last page must reach the top to trigger loading more pages. */
-  .text-pane { container-type: size; }
-  .prose > .text-page:last-child { min-height: 100cqh; }
+  .text-pane.continuous { container-type: size; }
+  .continuous > .prose > .text-page:last-child { min-height: 100cqh; }
 }

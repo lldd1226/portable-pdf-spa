@@ -10,6 +10,7 @@
 // Reader selection attachment; review owns loading and rendering. See pdf-selection.md.
 (async () => {
   "use strict";
+  const t = globalThis.MewTranslate || String.raw;
   if (typeof window === "undefined" || window.PdfSelection) return;
   if (!window.PdfReviewReady) await import('./pdf-review-provider.js');
   const review = await window.PdfReviewReady;
@@ -114,17 +115,17 @@
         review.highlights.clearHighlights(true);
         if (reviewPointer) schedule();
       }
-      savePreference(side === 'source' ? 'sourceDiffHighlight' : 'diffHighlight', !!enabled, '无法保存差异高亮设置');
+      savePreference(side === 'source' ? 'sourceDiffHighlight' : 'diffHighlight', !!enabled, t`无法保存差异高亮设置`);
       publishSources();
       if (enabled) queueWarm();
       if (diffButton) {
-        diffButton.textContent = diffHighlight ? '关闭差异高亮' : '显示差异高亮';
+        diffButton.textContent = diffHighlight ? t`关闭差异高亮` : t`显示差异高亮`;
         diffButton.setAttribute('aria-pressed', String(diffHighlight));
       }
     },
     setSelectionHighlight(enabled) {
       selectionHighlight = !!enabled;
-      savePreference('selectionHighlight', selectionHighlight, '无法保存选区联动设置');
+      savePreference('selectionHighlight', selectionHighlight, t`无法保存选区联动设置`);
       clearTimeout(preparationTask);
       preparationTask = null;
       preparationPages.clear();
@@ -165,7 +166,7 @@
   const diffButton = document.getElementById('diffHighlightBtn');
   if (diffButton) {
     diffButton.disabled = !selectionHighlight;
-    diffButton.textContent = diffHighlight ? '关闭差异高亮' : '显示差异高亮';
+    diffButton.textContent = diffHighlight ? t`关闭差异高亮` : t`显示差异高亮`;
     diffButton.setAttribute('aria-pressed', String(diffHighlight));
     listen(diffButton, 'click', () => api.setDiffHighlight(!diffHighlight));
   }

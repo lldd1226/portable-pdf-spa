@@ -177,10 +177,7 @@ function localTextDiff(left, right, details = false, limit = Infinity, equal = (
       x = previousX; k = previousK;
     }
     diff.appendPart(originalA.slice(0, start).join(''), originalB.slice(0, start).join(''), false);
-    while (reversed.length) {
-      const part = reversed.pop();
-      diff.appendPart(part.html, part.pdf, part.changed);
-    }
+    for (const part of reversed.reverse()) diff.appendPart(part.html, part.pdf, part.changed);
     diff.appendPart(originalA.slice(endA).join(''), originalB.slice(endB).join(''), false);
   }
   if (!wordwise) return diff;
@@ -225,15 +222,9 @@ function normalized(raw, result = { text: "", starts: [], ends: [] }, base = 0, 
   const last = result.text.at(-1);
   const emit = (value, start, end) => {
     for (const unit of foldCase ? value.toLowerCase() : value) {
-      if (unit === ' ') {
-        if (result.skipSpaces) continue;
-        if ((units.at(-1) ?? last) === ' ') {
-          if (ends) ends[ends.length - 1] = end;
-          continue;
-        }
-      }
+      if (unit === ' ' && (units.at(-1) ?? last) === ' ') { ends[ends.length - 1] = end; continue; }
       units.push(unit);
-      if (starts) for (let i = 0; i < unit.length; i++) { starts.push(start); ends.push(end); }
+      for (let i = 0; i < unit.length; i++) { starts.push(start); ends.push(end); }
     }
   };
   for (const match of raw.matchAll(/((?<=[\p{L}\p{N}])[-\u2010\u2011]\s*\n\s*(?=[\p{L}\p{N}]))|((?<![A-Za-z0-9])(?:[A-Za-z0-9][^\S\r\n]+){2,}[A-Za-z0-9](?![A-Za-z0-9]))|([a-zA-Z0-9]+)|(\s+)|(\.(?:\s*\.){2,})|[\s\S]/gu)) {

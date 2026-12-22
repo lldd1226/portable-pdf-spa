@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>PDF网页对照阅读器</title>
-  <link rel="stylesheet" href="../base.css?v=7">
+  <link rel="stylesheet" href="../base.css?v=8">
   <link rel="stylesheet" data-book-css media="not all">
-  <link rel="stylesheet" href="../reader.css?v=19">
+  <link rel="stylesheet" href="../reader.css?v=20">
 </head>
 <body class="spa-pdf-reader text-only">
   <header class="site-header">
@@ -17,7 +17,7 @@
       <button popovertarget="chapters" title="切换篇目"><span data-page-section>正在加载</span></button>
       <div id="chapters" popover></div>
     </nav>
-    <form id="jump" aria-label="跳转文本页" title="输入页码后按回车跳转">
+    <form id="jump" aria-label="跳转文本页" title="输入页码后按回车跳转 (G)">
       <input data-page-input type="text" required autocomplete="off" spellcheck="false" autocapitalize="off" enterkeyhint="go" aria-label="文本页码">
       <span data-page-total></span>
     </form>
@@ -90,7 +90,7 @@
           <div class="note-actions">
             <button type="button" data-delete>删除</button>
             <button type="button" data-cancel>取消</button>
-            <button type="submit">保存</button>
+            <button type="submit" title="Ctrl+S / ⌘S">保存</button>
           </div>
         </div>
       </form>
@@ -110,7 +110,7 @@
   </div>
   <div id="note-tip" role="dialog" aria-label="笔记预览" hidden></div>
   <footer class="page-footer">
-    <button data-prev disabled aria-label="上一页" title="上一页 (Alt+←)">
+    <button data-prev disabled aria-label="上一页" title="上一页 (← / PageUp / Alt+←)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3 7 12l9 9"/></svg>
     </button>
     <button data-notes aria-expanded="false" hidden aria-label="批注" title="批注">
@@ -123,7 +123,7 @@
         <path d="M9 3v6H3m18 0h-6V3m0 18v-6h6M3 15h6v6"/>
       </svg>
     </button>
-    <button data-text aria-pressed="true" aria-label="正文" title="正文">
+    <button data-text popovertarget="text-options" aria-pressed="true" aria-label="正文" title="正文">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 10h18M3 15h18M3 20h11"/></svg>
     </button>
     <button data-copy-citation aria-label="复制引用" title="复制引用">
@@ -132,11 +132,16 @@
     <button data-toggle-pdf hidden aria-pressed="false" aria-label="PDF 扫描件" title="PDF 扫描件">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H4v20h16V8Zm0 0v6h6M8 12h8m-8 5h6"/></svg>
     </button>
-    <button data-next disabled aria-label="下一页" title="下一页 (Alt+→)">
+    <button data-next disabled aria-label="下一页" title="下一页 (→ / PageDown / Alt+→)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 3 9 9-9 9"/></svg>
     </button>
   </footer>
+  <div id="text-options" popover>
+    <button data-mode="continuous">连续阅读</button>
+    <button data-mode="file">按文件阅读</button>
+    <button data-visibility hidden>隐藏正文</button>
+  </div>
   <div class="footnote-popover" data-footnote-popover role="dialog" aria-label="脚注" aria-hidden="true"><div data-footnote-body></div><a href="#" data-footnote-jump>跳到对应脚注</a></div>
-  <script type="module" src="../reader-app.js?v=13"></script>
+  <script type="module" src="../reader-app.js?v=17"></script>
 </body>
 </html>

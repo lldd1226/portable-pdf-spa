@@ -1,8 +1,8 @@
 import { t, setupLanguage } from "./i18n.js";
 import { user, volumes, root as ROOT } from "./home.js?v=5";
 import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=2";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=9";
-import { ReaderUI, copyText } from "./reader-ui.js?v=10";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=12";
+import { ReaderUI, copyText } from "./reader-ui.js?v=11";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
 const sourcePages = new Map();
@@ -97,9 +97,9 @@ async function loadPage(volume, index) {
   if (index === volume.pages.length - 1 && anchors.length) volume.lastNumber = anchors.at(-1).dataset.page;
   const boundary = document.createElement("a");
   mark(boundary, page);
-  node.prepend(boundary);
+  if (continuous) node.prepend(boundary);
   const title = doc.title || volume.shortTitle + prefix + page + suffix;
-  return { node, page, index, anchors, title, prefix, suffix };
+  return { node, page, index, anchors, title, prefix, suffix, boundary };
 }
 
 function parseRoute() {
@@ -158,6 +158,37 @@ const pane = document.querySelector(".text-pane");
 const stage = document.querySelector(".pdf-stage");
 const prose = document.querySelector(".prose");
 let visible = [];
+const textOptions = document.querySelector("#text-options");
+const modeKey = "portablePdfReader.readingMode";
+let continuous;
+
+function setMode(mode) {
+  continuous = mode !== "file";
+  pane.classList.toggle("continuous", continuous);
+  for (const button of textOptions.querySelectorAll("[data-mode]")) {
+    const selected = button.dataset.mode === mode;
+    button.ariaPressed = String(selected);
+    if (selected) document.querySelector("[data-text]").title = t("正文") + " · " + button.textContent;
+  }
+}
+setMode(localStorage.getItem(modeKey) || "continuous");
+textOptions.onclick = ({ target }) => {
+  textOptions.hidePopover();
+  const mode = target.dataset.mode;
+  if (!mode) return;
+  if (pane.hidden) textOptions.querySelector("[data-visibility]").click();
+  if (target.ariaPressed === "true") return;
+  localStorage.setItem(modeKey, mode);
+  setMode(mode);
+  if (!visible.length) return;
+  const { node, boundary, index } = state.active;
+  const offset = pane.scrollTop - pageTop;
+  const top = offset - boundary.offsetHeight;
+  if (continuous) node.prepend(boundary);
+  else boundary.remove();
+  positionPage(offset > 0 ? top + boundary.offsetHeight : 0);
+  fillPages(volumes[state.volume], index, state.request);
+};
 
 function visiblePage(volume, index) {
   if (volume.id === state.volume && visible.length) return visible[index - visible[0].index];
@@ -178,13 +209,14 @@ new ResizeObserver(() => {
 }).observe(prose);
 
 async function fillPages(volume, index, request) {
-  const start = Math.max(0, index - 2);
-  const nearby = await Promise.all(volume.pages.slice(start, index + 3).map((_, i) =>
+  const radius = continuous ? 2 : 0;
+  const start = Math.max(0, index - radius);
+  const nearby = await Promise.all(volume.pages.slice(start, index + radius + 1).map((_, i) =>
     visiblePage(volume, start + i) || loadPage(volume, start + i).catch(error => {
       console.warn(error);
       return null;
     })));
-  if (request !== state.request) return;
+  if (request !== state.request || !visiblePage(volume, index) || (radius && !continuous)) return;
   // Never join text across a failed request.
   const center = index - start;
   const gap = nearby.indexOf(null, center);
@@ -266,7 +298,7 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
     });
     if (scroll) pageTop = pageDoc.node.offsetTop - prose.offsetTop;
     else positionPage(anchor ? anchor.getBoundingClientRect().top - pageDoc.node.getBoundingClientRect().top : 0);
-    fillPages(volume, index, request);
+    if (continuous) fillPages(volume, index, request);
     document.title = `${pageDoc.title} · ${volume.shortTitle} ${t("PDF.js 对照阅读")}`;
     if (!fromHistory) history[replace ? "replaceState" : "pushState"](null, "", pageHref(targetVolume, state.number));
     return true;
@@ -289,7 +321,7 @@ pane.addEventListener("scroll", () => {
   if (!visible.length || pane.hidden || pane.scrollTop === lastScroll) return;
   lastScroll = pane.scrollTop;
   const y = pane.scrollTop + prose.offsetTop + 1;
-  const end = visible.at(-1).page === volumes[state.volume].pages.at(-1) &&
+  const end = (!continuous || visible.at(-1).page === volumes[state.volume].pages.at(-1)) &&
     pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
   const item = end ? visible.at(-1) : visible.findLast(item => item.node.offsetTop <= y);
   if (!activatePage(item) || !item.anchors.length) return;
@@ -315,7 +347,19 @@ async function footnotePage(link, selector) {
   return { node: preview.node, jump };
 }
 
-function selectText(range) {
+function selectText(range, openPane) {
+  if (openPane) {
+    const top = range?.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    openPane();
+    if (!range || pane.hidden) return;
+    // Reflow changes both the preceding pages and the lines inside this page.
+    const rect = range.getBoundingClientRect();
+    const space = Math.max(0, pane.clientHeight - rect.height);
+    const y = top >= 0 && top <= space ? top : Math.min(space, pane.clientHeight / 3);
+    pageTop = state.active.node.offsetTop - prose.offsetTop;
+    pane.scrollTop += rect.top - pane.getBoundingClientRect().top - y;
+    lastScroll = pane.scrollTop;
+  }
   const item = visible.find(item => item.node.contains(range.commonAncestorContainer));
   if (!activatePage(item)) return;
   ui.keepTextPosition = true;
@@ -349,9 +393,10 @@ menu.onclick = event => {
     }
     return copyText(button, text, rangeContent(range).html);
   } else if (button === pdf) {
-    if (!ui.pdfOpen) document.querySelector("[data-toggle-pdf]").click();
+    if (ui.pdfOpen) state.model.match(anchor);
+    else selectText(state.model.html.range(anchor.start, anchor.start + anchor.quote.length),
+      () => document.querySelector("[data-toggle-pdf]").click());
     if (!ui.pdfOpen) return;
-    state.model.match(anchor);
     if (matchMedia("(max-width: 820px)").matches) stage.parentElement.scrollIntoView({ block: "center" });
   } else if (button === note) {
     addNote(anchor);

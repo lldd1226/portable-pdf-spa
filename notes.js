@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
 import { user, root } from "./home.js?v=5";
-import { copyText } from "./reader-ui.js?v=10";
+import { copyText } from "./reader-ui.js?v=11";
 import { rectAtPoint, rangeContent } from "./document.js?v=2";
 
 const panel = document.querySelector("#notes");
@@ -77,17 +77,19 @@ window.visualViewport?.addEventListener("resize", fitKeyboard);
 window.visualViewport?.addEventListener("scroll", fitKeyboard);
 
 const textToggle = document.querySelector("[data-text]");
+const visibility = document.querySelector("[data-visibility]");
 const pdfToggle = document.querySelector("[data-toggle-pdf]");
 
 export function syncPanes(pdfOpened = false) {
   if (pdfOpened && !panel.hidden) return edit(null, null, { all: false });
   CSS.highlights.delete("reading-note");
-  textToggle.disabled = panel.hidden && pdfToggle.getAttribute("aria-pressed") !== "true";
-  if (textToggle.disabled || !wide.matches) pane.hidden = false;
+  visibility.hidden = !wide.matches || (panel.hidden && pdfToggle.getAttribute("aria-pressed") !== "true");
+  if (visibility.hidden) pane.hidden = false;
+  visibility.textContent = pane.hidden ? t("显示正文") : t("隐藏正文");
   textToggle.setAttribute("aria-pressed", String(!pane.hidden));
 }
 
-textToggle.onclick = () => {
+visibility.onclick = () => {
   pane.hidden = !pane.hidden;
   syncPanes();
   alignNotes();
@@ -213,7 +215,7 @@ export function canCloseNotes({ scroll = false } = {}) {
 function focusNote(owner, note, range, item) {
   if (current.item === item || !canCloseNotes()) return;
   const own = owner === user;
-  edit(own ? note : null, item);
+  current.matchText(range, () => edit(own ? note : null, item));
   const link = new URL(`?v=${encodeURIComponent(current.book.id)}&p=${current.page}&note=${note.id}`, location.href).href;
   share.onclick = () => copyText(share, link);
   full.onclick = markdown.onclick = ({ currentTarget: button }) => {
@@ -258,11 +260,6 @@ function focusNote(owner, note, range, item) {
     return;
   }
   if (pane.hidden) return;
-  const rect = range.getBoundingClientRect();
-  const bounds = pane.getBoundingClientRect();
-  if (rect.bottom <= bounds.top || rect.top >= bounds.bottom)
-    pane.scrollTop += rect.top - bounds.top - pane.clientHeight / 3;
-  current.matchText(range);
   if (!own) document.documentElement.style.setProperty("--note-preview", "var(--" + note.color + ")");
   CSS.highlights.set("active-note", new Highlight(range));
 }
@@ -374,7 +371,8 @@ export async function loadNotes(book, page, model, matchText, citation) {
 
 export function addNote(anchor) {
   if (!user || !current || !canCloseNotes()) return;
-  edit(anchor);
+  const range = current.model.html.range(anchor.start, anchor.start + anchor.quote.length);
+  current.matchText(range, () => edit(anchor));
 }
 
 async function save(remove) {
@@ -435,7 +433,7 @@ document.addEventListener("click", event => {
   if (event.defaultPrevented || event.target.closest("#note-tip, .note-tag")) return;
   hideTip();
   if (panel.hidden || event.composedPath().includes(panel) ||
-      event.target.closest("[data-notes], [data-text], .pane-splitter, [data-toggle-pdf], #selectionMenu")) return;
+      event.target.closest("[data-notes], [data-text], #text-options, .pane-splitter, [data-toggle-pdf], #selectionMenu")) return;
   // Navigation already checks the draft before changing pages.
   if (event.target.closest(".reading-nav, #jump, #book-scroll, [data-prev], [data-next]")) return;
   if (!wide.matches) toggle.onclick();
@@ -546,6 +544,11 @@ prose.addEventListener("pointermove", event => {
 window.addEventListener("resize", hideTip);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") hideTip();
+  if (form.hidden || event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    if (!event.repeat) form.requestSubmit();
+  }
 });
 pane.addEventListener("scroll", () => {
   hideTip();

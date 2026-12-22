@@ -69,10 +69,11 @@ class TextIndex {
 
   normalize() {
     // Ignore PDF.js layout spaces while recording original DOM offsets.
-    const index = normalized(this.raw, { skipSpaces: true, text: "", starts: [], ends: [] });
-    this.text = index.text;
-    this.starts = index.starts;
-    this.stops = index.ends;
+    const { text, starts, ends } = normalized(this.raw);
+    const keep = (_, i) => text[i] !== " ";
+    this.text = text.replaceAll(" ", "");
+    this.starts = starts.filter(keep);
+    this.stops = ends.filter(keep);
   }
 
   offset(node, pos) {
@@ -134,25 +135,25 @@ export class DocumentModel {
     if (!pdf) return this.clear();
     this.viewer = viewer;
     const pages = this.pages = [];
-    const result = { skipSpaces: true, text: "" };
+    let pdfText = "";
     for (let i = first; i < end; i++) {
-      const page = { number: i + 1, start: result.text.length };
+      const page = { number: i + 1, start: pdfText.length };
       try {
         const source = await pdf.getPage(page.number);
         const content = await source.getTextContent({ disableNormalization: true });
         let raw = "";
         for (const item of content.items) raw += (item.str ?? "") + (item.hasEOL ? "\n" : "");
-        normalized(raw, result);
+        pdfText += normalized(raw).text.replaceAll(" ", "");
       } catch (error) {
         if (this.pages === pages) console.warn("PDF 文本读取失败", page.number, error);
       }
       if (this.pages !== pages) return;
-      page.end = result.text.length;
+      page.end = pdfText.length;
       pages.push(page);
     }
     if (!this.html.starts) this.html.normalize();
     this.source = new PdfConnections({}, { raw: this.html.text });
-    this.targetIndex = new PdfConnections({}, { raw: result.text, sourcePages: pages });
+    this.targetIndex = new PdfConnections({}, { raw: pdfText, sourcePages: pages });
     this.source.connect(this.targetIndex);
     if (this.pending) return this.match(this.pending);
     const selection = getSelection();
