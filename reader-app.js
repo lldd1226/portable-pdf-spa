@@ -1,8 +1,8 @@
 import { t, setupLanguage } from "./i18n.js";
 import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=5";
 import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=3";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=14";
-import { ReaderUI, copyText } from "./reader-ui.js?v=11";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=15";
+import { ReaderUI, copyText } from "./reader-ui.js?v=12";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
 const sourcePages = new Map();

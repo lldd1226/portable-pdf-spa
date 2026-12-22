@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
 import { user, root } from "./home.js?v=5";
-import { copyText } from "./reader-ui.js?v=11";
+import { copyText } from "./reader-ui.js?v=12";
 import { rectAtPoint, rangeContent } from "./document.js?v=3";
 
 const panel = document.querySelector("#notes");

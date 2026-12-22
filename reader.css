@@ -341,9 +341,9 @@
   border-radius: 5px;
   background: color-mix(in srgb, var(--ink) 42%, transparent);
 }
-#book-scroll:has(+ [hidden]) { display: none; }
-#book-scroll:not([hidden]) + .text-pane { scrollbar-width: none; }
-#book-scroll:not([hidden]) + .text-pane .note-tag { right: 16px; }
+#book-scroll:has(+ [hidden], + .text-pane:not(.continuous)) { display: none; }
+#book-scroll:not([hidden]) + .continuous { scrollbar-width: none; }
+#book-scroll:not([hidden]) + .continuous .note-tag { right: 16px; }
 
 .pane-splitter {
   background: #c7c0b3;

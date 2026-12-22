@@ -27,11 +27,31 @@ export async function copyText(button, text, content) {
       });
       await navigator.clipboard.write([item]).catch(() => navigator.clipboard.writeText(text));
     } else await navigator.clipboard.writeText(text);
-    button.classList.add("copied");
-    setTimeout(() => button.classList.remove("copied"), 1200);
   } catch {
-    window.prompt(button.getAttribute("aria-label") || button.textContent.trim() || t("复制本页引用"), text);
+    // 局域网 HTTP 下 Clipboard API 可能不可用。
+    let copied = false;
+    function onCopy(event) {
+      if (!event.clipboardData) return;
+      event.clipboardData.setData("text/plain", text);
+      if (content) event.clipboardData.setData("text/html", content.innerHTML);
+      event.preventDefault();
+      copied = true;
+    }
+    document.addEventListener("copy", onCopy);
+    try {
+      copied = document.execCommand("copy") && copied;
+    } catch {
+      copied = false;
+    } finally {
+      document.removeEventListener("copy", onCopy);
+    }
+    if (!copied) {
+      window.prompt(button.getAttribute("aria-label") || button.textContent.trim() || t("复制本页引用"), text);
+      return;
+    }
   }
+  button.classList.add("copied");
+  setTimeout(() => button.classList.remove("copied"), 1200);
 }
 
 export class ReaderUI {
