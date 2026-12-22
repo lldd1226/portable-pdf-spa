@@ -381,8 +381,8 @@ let fixedEnd;
 function updateSelectionMode() {
   dismissSelection();
   getSelection().removeAllRanges();
-  systemSelection.hidden = !coarse.matches;
-  const custom = coarse.matches && systemSelection.ariaPressed !== "true";
+  systemSelection.hidden = !user || !coarse.matches;
+  const custom = !systemSelection.hidden && systemSelection.ariaPressed !== "true";
   document.body.classList.toggle("touch-selection", custom);
   for (const target of [prose, stage, ...handles]) {
     target.ontouchstart = custom ? startTouch : null;
@@ -513,7 +513,7 @@ document.addEventListener("pointerdown", event => {
   if (event.pointerType !== "touch") releaseSelection(event);
 });
 document.addEventListener("click", event => {
-  if (event.pointerType === "touch" && systemSelection.ariaPressed !== "true") releaseSelection(event);
+  if (event.pointerType === "touch" && document.body.classList.contains("touch-selection")) releaseSelection(event);
 }, true);
 function releaseSelection(event) {
   if (event.button !== 0 || event.shiftKey || !(pane.contains(event.target) || stage.contains(event.target))) return;
@@ -549,7 +549,7 @@ prose.addEventListener("click", event => {
   previewAt(event, true);
   if (event.defaultPrevented || !event.detail || event.target.closest("button,input")) return;
   if (coarse.matches) {
-    if (systemSelection.ariaPressed === "true") return;
+    if (!document.body.classList.contains("touch-selection")) return;
     const range = wordAt(textPoint(event.clientX, event.clientY), event);
     if (range) {
       paintTouch(range);
