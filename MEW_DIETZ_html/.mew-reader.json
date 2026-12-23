@@ -5,33 +5,33 @@
     "title": "Marx-Engels-Werke",
     "publisher": "Berlin: Dietz Verlag"
   },
-  "css":"mewde.css",
+  "css": "mewde.css",
   "volumes": [
     {
-            "id": "2",
-            "title": "MEW Bd. 2",
-            "shortTitle": "Band 2",
-            "htmlRoot": "2",
-            "pdf": "../pdf/mew_band02.pdf",
-            "pagePattern": "^ME02-(?<page>[\\dIVXL]+)\\.html?$",
-            "pageLabel": "{page}",
-            "citation": {
-              "year": 1957
-            },
-        "toc": []
+      "id": "2",
+      "title": "MEW Bd. 2",
+      "shortTitle": "Band 2",
+      "htmlRoot": "2",
+      "pdf": "../pdf/mew_band02.pdf",
+      "pagePattern": "^ME02-(?<page>[\\dIVXL]+)\\.html?$",
+      "pageLabel": "{page}",
+      "citation": {
+        "year": 1957
+      },
+      "toc": []
     },
     {
-            "id": "3",
-            "title": "MEW Bd. 3",
-            "shortTitle": "Band 3",
-            "htmlRoot": "3",
-            "pdf": "../pdf/mew_band03.pdf",
-            "pagePattern": "^ME03-(?<page>[\\dIVXL]+)\\.html?$",
-            "pageLabel": "{page}",
-            "citation": {
-              "year": 2025
-            },
-        "toc": []
+      "id": "3",
+      "title": "MEW Bd. 3",
+      "shortTitle": "Band 3",
+      "htmlRoot": "3",
+      "pdf": "../pdf/mew_band03.pdf",
+      "pagePattern": "^ME03-(?<page>[\\dIVXL]+)\\.html?$",
+      "pageLabel": "{page}",
+      "citation": {
+        "year": 2025
+      },
+      "toc": []
     },
     {
       "id": "4",
@@ -9290,6 +9290,7 @@
     "invert": false,
     "horizontal": false,
     "splitView": true,
+    "dark": null,
     "scale": "1.25",
     "editorScale": 1,
     "tagScale": 1,

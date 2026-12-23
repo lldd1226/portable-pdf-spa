@@ -1,4 +1,229 @@
-// Reusable text-range overlays and Monaco decoration lifecycle. No PDF or review dependencies.
+const t = typeof module === "object" && module.exports ? require("../i18n.js") : globalThis.MewTranslate || String.raw;
+// VS Code owns source UI and edits; PdfLocator supplies every candidate.
+if (typeof module === 'object' && module.exports) {
+  const vscode = require('vscode');
+  const { sameUri, validateReviewEdits, reviewDecorationGroups } = require('../reader-core.cjs');
+  module.exports.register = reader => vscode.commands.registerCommand('mewReader:mew.pdf-difference', async request => {
+    const { panel, pdfSource } = reader;
+    if (!panel) {
+      const doc = vscode.window.activeTextEditor?.document;
+      if (!request.save && doc && doc.uri.toString(true) === request.model && doc.version === request.version)
+        return reader.open();
+      return;
+    }
+    const revision = request.save ? reader.focusRevision : ++reader.focusRevision;
+    await pdfSource.document({ uri: request.model, version: request.version });
+    if (reader.panel !== panel || (!request.save && revision !== reader.focusRevision)) return;
+    // The active window can still be the source window while reveal is pending.
+    if (!request.save) panel.reveal(panel.viewColumn, false);
+    await panel.webview.postMessage({ type: 'reviewSourceAction', action: 'mew.pdf-difference', request });
+  });
+  module.exports.attach = (reader, panel, source) => {
+    const subscriptions = [], previews = new Map();
+    let hovers = null, plans = null, popup = null, token = 0, disposed = false, preferenceWrite = Promise.resolve();
+    let returningToSource = true;
+    const current = (data, document) => data?.version === document.version && sameUri(document.uri, data.uri);
+    const hoverMarkdown = value => {
+      const markdown = new vscode.MarkdownString(typeof value === 'string' ? value : value.value);
+      markdown.isTrusted = { enabledCommands: ['mewReader:mew.pdf-difference'] }; return markdown;
+    };
+    function* matches(document, start, end = start) {
+      if (!current(plans, document)) return;
+      const overlaps = span => span.start <= end && span.end >= start;
+      for (const [index, plan] of plans.items.entries()) {
+        if (!plan.edits?.length) continue;
+        if (plan.range ? overlaps(plan.range) : plan.edits.some(overlaps)) yield { plan, index };
+      }
+    }
+    function replacementText(source, edits, start = 0, end = source.length) {
+      let text = '';
+      for (const edit of edits) {
+        text += source.slice(start, edit.start) + edit.text;
+        start = edit.end;
+      }
+      return text + source.slice(start, end);
+    }
+    async function edit(document, values) {
+      const version = document.version, before = document.getText(), edits = validateReviewEdits(before, values);
+      if (!edits.length) return false;
+      const editor = source.editors()[0] || await vscode.window.showTextDocument(document, { preserveFocus: true, preview: true });
+      await source.document({ uri: document.uri.toString(true), version });
+      if (document.getText() !== before) throw new Error(t`原文已变化，请重新审阅。`);
+      if (!await editor.edit(builder => {
+        for (const value of edits) builder.replace(new vscode.Range(document.positionAt(value.start), document.positionAt(value.end)), value.text);
+      }, { undoStopBefore: true, undoStopAfter: true })) throw new Error(t`无法修改当前文件。`);
+      return true;
+    }
+    async function preview(before, after) {
+      previews.clear();
+      const id = ++token, left = vscode.Uri.parse(`mew-review:/${id}/before.html`), right = vscode.Uri.parse(`mew-review:/${id}/after.html`);
+      previews.set(left.toString(), before); previews.set(right.toString(), after);
+      await vscode.commands.executeCommand('vscode.diff', left, right, t`PDF 修改预览`, { preserveFocus: true });
+    }
+    async function runPlan(requestToken, index, action) {
+      const saved = plans, plan = saved?.items[index];
+      if (!saved || saved.token !== requestToken || !plan) return;
+      const document = await source.document({ uri: saved.uri.toString(true), version: saved.version });
+      if (plans !== saved) return;
+      if (action === 'apply') { await edit(document, plan.edits); await source.publish(); }
+      else if (action === 'preview') {
+        const before = document.getText();
+        await preview(before, replacementText(before, validateReviewEdits(before, plan.edits)));
+      }
+    }
+    const selector = { scheme: 'file', language: 'html' };
+    subscriptions.push(vscode.workspace.registerTextDocumentContentProvider('mew-review', {
+      provideTextDocumentContent: uri => previews.get(uri.toString()) || ''
+    }), vscode.languages.registerHoverProvider(selector, {
+      provideHover(document, position) {
+        if (current(popup, document) && popup.range.contains(position))
+          return new vscode.Hover(popup.markdown, popup.range);
+        if (!current(hovers, document)) return;
+        const selection = vscode.window.activeTextEditor?.document === document ? vscode.window.activeTextEditor.selection : null;
+        const range = selection?.contains(position) ? selection : new vscode.Range(position, position);
+        const markdown = [];
+        let first;
+        for (const mark of hovers.items) {
+          if (!mark.range.intersection(range)) continue;
+          first ||= mark.range;
+          markdown.push(...mark.markdown);
+        }
+        if (first) return new vscode.Hover(markdown, first.union(range));
+      }
+    }), vscode.languages.registerCodeActionsProvider(selector, {
+      provideCodeActions(document, range) {
+        const actions = [];
+        for (const { plan, index } of matches(document, document.offsetAt(range.start), document.offsetAt(range.end))) {
+          const label = plan.title || plan.edits.map(value => value.text || t`删除此处文字`).join('、');
+          for (const [action, title] of [['apply', label], ['preview', t`预览替换`]]) {
+            const value = new vscode.CodeAction(title, vscode.CodeActionKind.QuickFix);
+            value.command = { command: 'mewReader.reviewPlan', title, arguments: [plans.token, index, action] };
+            actions.push(value);
+          }
+        }
+        return actions;
+      }
+    }, { providedCodeActionKinds: [vscode.CodeActionKind.QuickFix] }),
+    vscode.languages.registerCompletionItemProvider(selector, {
+      provideCompletionItems(document, position) {
+        const offset = document.offsetAt(position), items = [];
+        let before;
+        for (const { plan } of matches(document, offset)) {
+          before ??= document.getText();
+          const edits = validateReviewEdits(before, plan.edits);
+          const start = Math.min(plan.range?.start ?? Infinity, edits[0].start);
+          const end = Math.max(plan.range?.end ?? 0, edits.at(-1).end);
+          const range = new vscode.Range(document.positionAt(start), document.positionAt(end));
+          if (range.start.line !== range.end.line) continue;
+          const after = replacementText(before, edits, start, end);
+          if (/[\r\n]/.test(after)) continue;
+          const item = new vscode.CompletionItem(after || t`删除此处文字`, vscode.CompletionItemKind.Text);
+          item.range = range; item.insertText = after; item.sortText = '0000';
+          item.filterText = before.slice(start, offset); item.detail = plan.label || t`PDF 对照替换`;
+          items.push(item);
+        }
+        return items;
+      }
+    }), vscode.commands.registerCommand('mewReader.reviewPlan', (id, index, action) => runPlan(id, index, action).catch(reader.report)));
+    subscriptions.push(vscode.window.onDidChangeActiveTextEditor(() => { returningToSource = true; }));
+    subscriptions.push(vscode.window.onDidChangeTextEditorSelection(event => {
+      const { document, selection } = event.textEditor;
+      const mouse = event.kind === vscode.TextEditorSelectionChangeKind.Mouse;
+      const interactive = mouse || event.kind === vscode.TextEditorSelectionChangeKind.Keyboard;
+      if (popup && (interactive || !current(popup, document) || !popup.range.contains(selection.active))) popup = null;
+      if (mouse && !returningToSource) void panel.webview.postMessage({ type: 'reviewClose' });
+      if (interactive) returningToSource = false;
+      if (panel.active || !interactive || event.textEditor !== vscode.window.activeTextEditor) return;
+      if (current(hovers, document) && hovers.items.some(mark => mark.range.intersection(selection)))
+        void vscode.commands.executeCommand('editor.action.showHover', { focus: 'noAutoFocus' }).then(undefined, reader.report);
+    }));
+    subscriptions.push(panel.webview.onDidReceiveMessage(message => {
+      if (!['reviewPreference', 'reviewDecorations', 'reviewPlans', 'reviewHover', 'reviewPreview', 'reviewApply', 'reviewSave'].includes(message?.type)) return;
+      const focusRevision = message.type === 'reviewHover' && message.focus ? ++reader.focusRevision : reader.focusRevision;
+      void (async () => {
+        if (disposed || reader.panel !== panel) return;
+        if (message.type === 'reviewPreference') {
+          if (!['diffHighlight', 'sourceDiffHighlight', 'selectionHighlight', 'italicDetection', 'boldDetection', 'textDetection'].includes(message.key)
+            || typeof message.value !== 'boolean') return;
+          const write = () => reader.context.globalState.update('mewReader.pdfReviewSettings', {
+            ...reader.context.globalState.get('mewReader.pdfReviewSettings', {}), [message.key]: message.value });
+          return preferenceWrite = preferenceWrite.then(write, write);
+        }
+        const document = await source.document(message);
+        if (message.type === 'reviewDecorations') {
+          const items = [];
+          for (const group of reviewDecorationGroups(message.decorations).values()) for (const mark of group) {
+            if (!mark.hover.length) continue;
+            let range = source.range(mark.range);
+            if (range.isEmpty) {
+              const at = range.start;
+              range = new vscode.Range(at.line, Math.max(0, at.character - 1), at.line,
+                Math.min(document.lineAt(at.line).text.length, at.character + 1));
+            }
+            items.push({ range, markdown: mark.hover.map(hoverMarkdown) });
+          }
+          hovers = { uri: document.uri, version: document.version, items };
+          return;
+        }
+        if (message.type === 'reviewPlans') {
+          plans = { uri: document.uri, version: document.version, token: ++token, items: message.plans }; return;
+        }
+        if (message.type === 'reviewHover') {
+          const data = message.hover;
+          const hit = source.range(message.range);
+          if (focusRevision !== reader.focusRevision || (!message.focus && panel.active)) return;
+          const column = message.focus ? source.editors()[0]?.viewColumn ?? (await source.snapshot())?.layout?.sourceViewColumn ?? vscode.ViewColumn.Active : null;
+          if (disposed || reader.panel !== panel || focusRevision !== reader.focusRevision) return;
+          const selection = message.focus && new vscode.Selection(hit.end, hit.start);
+          const editor = message.focus ? await vscode.window.showTextDocument(document, {
+            viewColumn: column, selection,
+            preserveFocus: false, preview: false
+          }) : vscode.window.activeTextEditor;
+          if (!editor || editor.document !== document || !data) return;
+          await source.document(message);
+          // Auxiliary-window focus state can lag behind showTextDocument.
+          // An explicit handoff is guarded by its revision, not that old state.
+          if (disposed || reader.panel !== panel || focusRevision !== reader.focusRevision
+            || (!message.focus && (panel.active || vscode.window.activeTextEditor !== editor))) return;
+          if (!message.focus && !hit.intersection(editor.selection)) return;
+          // showTextDocument can return before the source selection catches up.
+          if (selection && !selection.isEqual(editor.selection)) editor.selection = selection;
+          await vscode.commands.executeCommand('editor.action.hideHover');
+          if (disposed || reader.panel !== panel || focusRevision !== reader.focusRevision
+            || (!message.focus && (panel.active || vscode.window.activeTextEditor !== editor))) return;
+          if (document.version !== message.version || (message.focus
+            ? !hit.contains(editor.selection.active) : !hit.intersection(editor.selection))) return;
+          const range = message.focus ? hit : hit.union(editor.selection);
+          popup = { uri: document.uri, version: document.version, range, markdown: data.map(hoverMarkdown) };
+          const show = () => vscode.commands.executeCommand('editor.action.showHover', { focus: message.focus ? 'autoFocusImmediately' : 'noAutoFocus' });
+          if (!message.focus) return show();
+          // Mouse movement during the window switch can dismiss the native hover.
+          const target = popup;
+          await show();
+          await new Promise(resolve => setTimeout(resolve, 500));
+          if (popup !== target || focusRevision !== reader.focusRevision || reader.panel !== panel || panel.active
+            || vscode.window.activeTextEditor !== editor || !current(target, document) || !selection.isEqual(editor.selection)) return;
+          return show();
+        }
+        if (message.type === 'reviewPreview') {
+          if (message.before !== document.getText()) throw new Error(t`原文已变化，请重新预览。`);
+          await preview(message.before, message.after);
+        } else {
+          if (message.source !== document.getText()) throw new Error(t`原文已变化，无法应用旧修改。`);
+          if (message.type === 'reviewApply') await edit(document, message.edits);
+          else if (!await document.save()) throw new Error(t`保存失败，修改仍未保存。`);
+        }
+        await source.reply(message, { result: true });
+      })().catch(error => {
+        if (message.id) void source.reply(message, { error: error.message }).catch(reader.report);
+        else if (['reviewDecorations', 'reviewPlans', 'reviewHover'].includes(message.type)) void source.publish().catch(reader.report);
+        else reader.report(error);
+      });
+    }));
+    panel.onDidDispose(() => { disposed = true; subscriptions.forEach(value => value.dispose()); previews.clear(); plans = popup = null; });
+  };
+} else {
+// VS Code review: PDF overlays and native source decorations.
 (() => {
   'use strict';
   window.ReviewHighlights = { create };
@@ -16,8 +241,10 @@
       let focus = null, range;
       if (!width || !height) return { count: hits.length, focus, boxes, notices };
       let cache = measurements.get(index);
-      if (!cache || cache.div !== div || cache.width !== width || cache.height !== height)
-        measurements.set(index, cache = { div, width, height, ranges: new Map() });
+      if (!cache || cache.div !== div || cache.width !== width || cache.height !== height) {
+        cache = { div, width, height, ranges: new Map() };
+        measurements.set(index, cache);
+      }
       const relative = box => ({
         x: (box.left - page.left - div.clientLeft * sx) / width,
         y: (box.top - page.top - div.clientTop * sy) / height,
@@ -72,7 +299,11 @@
       const previous = store.get(div);
       if (previous?.node.isConnected && previous.boxes.length === boxes.length
         && previous.boxes.every((box, i) => box === boxes[i])) return previous;
-      if (!boxes.length) { previous?.node.remove(); store.delete(div); return; }
+      if (!boxes.length) {
+        previous?.node.remove();
+        store.delete(div);
+        return;
+      }
       const overlay = previous?.node.isConnected ? previous.node : document.createElement("div");
       if (!overlay.isConnected) {
         overlay.className = selectionClass + (pointer ? ' ' + pointerClass : '');
@@ -81,8 +312,12 @@
       }
       for (let i = 0; i < boxes.length; i++) {
         const box = boxes[i];
-        const mark = overlay.children[i] || overlay.appendChild(document.createElement('div'));
-        mark.setAttribute('aria-hidden', 'true');
+        let mark = overlay.children[i];
+        if (!mark) {
+          mark = document.createElement("div");
+          mark.setAttribute("aria-hidden", "true");
+          overlay.append(mark);
+        }
         mark.style.cssText = `position:absolute;left:${box.x * 100}%;top:${box.y * 100}%;width:${box.w * 100}%;height:${box.h * 100}%;border-radius:2px;pointer-events:none;`;
         mark.style.background = color;
         mark.classList.toggle(caretClass, box.caret);
@@ -95,17 +330,20 @@
     }
     function clearHighlights(pointer = false, visible = new Set()) {
       const areas = pointer ? pointerAreas : selectionAreas;
-      for (const [div, painted] of areas) if (!visible.has(div)) { painted.node.remove(); areas.delete(div); }
+      for (const [div, painted] of areas) if (!visible.has(div)) {
+        painted.node.remove(); areas.delete(div);
+      }
     }
     function clearMarks() {
-      for (const state of marks.values()) { state.collection.clear(); state.subscription?.dispose(); }
+      for (const state of marks.values()) { state.collection.clear(); state.dispose?.(); }
       marks.clear();
     }
     function updateSource(editor, key, decorations) {
       let state = marks.get(editor);
       if (!state) {
         state = { collection: editor.createDecorationsCollection() };
-        state.subscription = editor.onDidChangeModel?.(() => { state.key = null; state.collection.clear(); });
+        const subscription = editor.onDidChangeModel?.(() => { state.key = null; state.collection.clear(); });
+        state.dispose = () => subscription?.dispose();
         marks.set(editor, state);
       }
       if (state.key?.length === key.length && key.every((value, i) => value === state.key[i])) return;
@@ -138,400 +376,217 @@
   }
 })();
 
-// Shared review popup, session, navigation and saving. Providers own content and actions.
+// VS Code review session and PDF-side controls. Candidates belong to PdfLocator.
 (() => {
   'use strict';
-  const t = globalThis.MewTranslate || String.raw;
   const providers = new Map();
-  const previewKey = 'mew-review-preview';
-  const editorSuggestions = new Map();
-  let session = null, generation = 0, view = null, disposals = [], lastRequest = null;
-  let widget = null, noticeLayout = null, manualTimer = null, composing = false;
-  let placementFrame = null, returningToWindow = !document.hasFocus();
+  let session = null, generation = 0, disposals = [], lastRequest = null;
+  let noticeLayout = null, manualTimer = null;
+  let placementFrame = null;
   let panelMoved = false;
-  const revisionMarks = window.ReviewHighlights.create({ document });
+  let returningToWindow = false;
   const menu = document.getElementById('replacementFeatures');
-  const panel = element('section', { className: 'replacement-review', hidden: true, tabIndex: -1 });
+  const panel = document.createElement('section');
+  panel.className = 'replacement-review compact'; panel.hidden = true;
+  panel.dataset.side = 'pdf';
+  panel.tabIndex = -1;
   panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', t`审阅与批量替换`);
-  panel.innerHTML = `<div class="review-heading"><strong data-title></strong><span data-position></span><button type="button" data-switch hidden></button><button type="button" data-close aria-label="${t`关闭审阅`}">×</button></div>
-    <p data-status role="status"></p><div data-comparison></div><div data-options class="review-options"></div>
-    <div class="review-controls"><button type="button" data-prev aria-label="${t`上一条`}" title="${t`上一条`}">↑</button><button type="button" data-next aria-label="${t`下一条`}" title="${t`下一条`}">↓</button><button type="button" data-apply aria-pressed="false" title="${t`开启或关闭修改预览，不更改正文`}">${t`预览`}</button><button type="button" data-advance>${t`应用并下一条`}</button><button type="button" data-save>${t`替换&amp;保存`}</button></div>
-    <details data-expanded><summary>${t`差异预览与批量操作`}</summary><div class="review-controls"><label><input type="checkbox" data-file>${t`整个文件 diff`}</label><button type="button" data-all>${t`应用全部候选的所选方案`}</button></div><div data-preview data-review-preview></div></details>`;
+  panel.innerHTML = `<div class="review-heading"><strong data-title></strong><span data-position></span><button type="button" data-preview-diff>${t`打开差异预览`}</button><button type="button" data-switch hidden>${t`查看HTML`}</button><button type="button" data-close aria-label="${t`关闭审阅`}">×</button></div>
+    <p data-status role="status"></p><div data-comparison></div>
+    <div class="review-controls"><button type="button" data-prev aria-label="${t`上一条`}" title="${t`上一条`}">↑</button><button type="button" data-next aria-label="${t`下一条`}" title="${t`下一条`}">↓</button><button type="button" data-save>${t`替换&amp;保存`}</button></div>
+    <div hidden><button type="button" data-all>${t`应用全部候选`}</button></div>`;
   document.body.append(panel);
   const fields = Object.create(null);
   const get = name => fields[name] ||= panel.querySelector(`[data-${name}]`);
-  function element(tag, properties = {}, ...children) {
-    const node = Object.assign(document.createElement(tag), properties);
-    node.append(...children);
-    return node;
-  }
-  function workspace() {
-    const owner = session?.context.editor.getDomNode()?.ownerDocument.defaultView;
-    return owner?.mewWorkbench || owner?.readerMonaco;
-  }
   function message(text) { get('status').textContent = text; get('status').hidden = !text; }
-  function current(state = session) {
-    const selected = state?.selection, range = selected?.queueRange;
-    const item = state?.items?.[state.position];
-    return range && state.position >= range[0] && state.position <= range[1] && !item?.font ? selected : item;
+  function current() {
+    if (!session) return;
+    const { selection, position, items } = session, item = items[position];
+    const range = selection?.queueRange;
+    return range && !item?.font && position >= range[0] && position <= range[1] ? selection : item;
   }
-  function selectedEdits(all = false) {
-    return session.content?.[all ? 'allEdits' : 'edits'] || (all ? session.items : session.provider.matchingItems?.(current(), session.context, session.items) || [current()])
-      .flatMap(item => item?.options.find(value => value.id === session.choices.get(item.id))?.edits || []);
-  }
-  // Providers supply current, validated replacement plans; Monaco owns both menus.
-  function bindSuggestions(editor, provide) {
-    const owner = editor.getDomNode()?.ownerDocument.defaultView;
-    if (owner && owner !== window) return owner.ReplacementReview?.bindSuggestions(editor, provide);
-    if (editorSuggestions.has(editor)) {
-      if (provide) editorSuggestions.get(editor).provide = provide;
-      return;
-    }
-    const api = owner?.monaco;
-    if (!api) return;
-    editor.updateOptions({ glyphMargin: true });
-    editor.getDomNode()?.classList.add('mew-review-suggestions');
-    const state = { provide, actions: [] }, listeners = [];
-    editorSuggestions.set(editor, state);
-    updateMenu();
-    const plans = (model, range) => {
-      if (editor.getModel() !== model || editor.getOption(api.editor.EditorOption.readOnly)) return [];
-      const active = session?.context.editor === editor && valid();
-      const values = state.provide?.(model) || (active ? session.items.flatMap(item => item.options) : []);
-      const start = model.getOffsetAt(range.getStartPosition()), end = model.getOffsetAt(range.getEndPosition());
-      return values.flatMap(value => {
-        if (!value.edits?.length || !(value.range ? value.range.start <= end && value.range.end >= start
-          : value.edits.some(edit => edit.start <= end && edit.end >= start))) return [];
-        try { return [{ ...value, edits: editor.document.validateEdits(value.edits) }]; }
-        catch { return []; }
-      });
-    };
-    // Route our native Preview actions to the existing revision highlights.
-    const controller = editor.getContribution('editor.contrib.codeActionController');
-    const widgets = controller._actionWidgetService;
-    let hovering = false;
-    const clearHover = () => {
-      if (!hovering) return;
-      hovering = false;
-      const active = session?.context.editor === editor && valid() && get('apply').getAttribute('aria-pressed') === 'true';
-      paintRevision(editor, editor.getModel(), [session, active], active ? selectedEdits() : [], active ? session.content.previewDecorations : []);
-    };
-    controller._actionWidgetService = {
-      get isVisible() { return widgets.isVisible; }, hide: widgets.hide.bind(widgets),
-      show: (id, supportsPreview, items, delegate, ...args) => {
-        if (items.some(item => item.item?.action.reviewPreview)) items = [{ kind: 'header', label: t`替换与预览` },
-          ...items.filter(item => item.kind !== 'header' || item.group?.kind?.value !== '')];
-        widgets.show(id, supportsPreview, items, { ...delegate, onHover(action, token) {
-          if (action.action.reviewPreview) { hovering = true; action.action.reviewPreview(); }
-          else clearHover();
-          return delegate.onHover?.(action, token);
-        }, onHide(didCancel) { clearHover(); delegate.onHide?.(didCancel); } }, ...args);
-        const node = editor.getDomNode()?.querySelector('.action-widget');
-        if (node) node.onmouseout = event => {
-          if (!node.contains(event.relatedTarget) || !event.relatedTarget?.closest?.('.action')) clearHover();
-        };
-      }
-    };
-    const applyCodeAction = controller.applyCodeAction;
-    controller.applyCodeAction = function(action, retrigger, preview, reason) {
-      hovering = false;
-      return preview && action.action.reviewPreview ? action.action.reviewPreview()
-        : applyCodeAction.call(this, action, retrigger, preview, reason);
-    };
-    listeners.push({ dispose: () => { controller.applyCodeAction = applyCodeAction; controller._actionWidgetService = widgets; } });
-    const codeActions = { provideCodeActions: (model, range) => ({
-      actions: plans(model, range).map(value => ({
-        title: value.title || value.edits.map(edit => edit.text || t`删除此处文字`).join('、'), kind: 'replace',
-        reviewPreview() {
-          if (editor.getModel() === model && model.getVersionId() === this.edit.edits[0].versionId
-            && !editor.getOption(api.editor.EditorOption.readOnly)) paintRevision(editor, model, [this], value.edits);
-        },
-        edit: { edits: value.edits.map(edit => ({ resource: model.uri, versionId: model.getVersionId(),
-          textEdit: { range: editor.document.rangeAt(edit.start, edit.end), text: edit.text } })) }
-      })), dispose() {}
-    }) };
-    state.refreshActions = () => {
-      state.codeActions?.dispose();
-      state.codeActions = api.languages.registerCodeActionProvider('*', codeActions, { providedCodeActionKinds: ['replace'] });
-    };
-    state.refreshActions();
-    // Match built-in language providers' priority so HTML completions cannot hide review suggestions.
-    listeners.push(api.languages.registerCompletionItemProvider(api.languages.getLanguages().map(language => language.id), {
-      provideCompletionItems(model, position) {
-        const source = model.getValue();
-        return { suggestions: plans(model, api.Range.fromPositions(position)).flatMap(value => {
-          const start = Math.min(value.range?.start ?? Infinity, ...value.edits.map(edit => edit.start)),
-            end = Math.max(value.range?.end ?? 0, ...value.edits.map(edit => edit.end));
-          const replacementRange = editor.document.rangeAt(start, end);
-          const text = value.edits.reduceRight((text, edit) => source.slice(start, edit.start) + edit.text
-            + text.slice(edit.end - start), source.slice(start, end));
-          if (replacementRange.startLineNumber !== replacementRange.endLineNumber || /[\r\n]/.test(text)) return [];
-          return [{
-          label: { label: text || t`删除此处文字`, description: t`对照替换` },
-          kind: api.languages.CompletionItemKind.Text,
-          detail: value.label,
-          documentation: value.edits.map(edit => `${JSON.stringify(source.slice(edit.start, edit.end))} → ${JSON.stringify(edit.text)}`).join('\n'),
-          filterText: source.slice(start, model.getOffsetAt(position)),
-          sortText: '0000', insertText: text, range: replacementRange
-        }]; }), incomplete: true };
-      }
-    }));
-    let timer, inComposition = false;
-    const suggest = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        const model = editor.getModel(), position = editor.getPosition();
-        if (!inComposition && editor.hasTextFocus() && model && position
-          && plans(model, api.Range.fromPositions(position)).length)
-          editor.trigger('replacement-review', 'editor.action.triggerSuggest', {});
-      }, 180);
-    };
-    listeners.push(editor.onDidType(suggest), editor.onDidPaste(suggest),
-      editor.onDidChangeModelContent(() => revisionMarks.updateSource(editor, [], () => [])),
-      editor.onDidChangeCursorPosition(() => clearTimeout(timer)),
-      editor.onDidCompositionStart(() => { inComposition = true; clearTimeout(timer); }),
-      editor.onDidCompositionEnd(() => { inComposition = false; suggest(); }),
-      editor.onDidDispose(() => state.dispose()));
-    state.dispose = () => { clearTimeout(timer); state.codeActions.dispose(); state.actions.forEach(action => action.dispose()); listeners.forEach(listener => listener.dispose()); editorSuggestions.delete(editor);
-      editor.getDomNode()?.classList.remove('mew-review-suggestions'); };
-  }
-  function paintRevision(editor, model, key, edits, decorations = []) {
-    const documentModel = editor.document, diff = window.PdfSelectionDiff;
-    revisionMarks.updateSource(editor, key, () => [...edits.flatMap(edit => {
-      if (edit.options) return [edit];
-      return diff.textDiff(model.getValueInRange(documentModel.rangeAt(edit.start, edit.end)), edit.text, true).parts
-        .flatMap(part => part.changed ? [{ start: edit.start + part.start, end: edit.start + part.end, text: part.pdf }] : []);
-    }).map(edit => ({
-      range: documentModel.rangeAt(edit.start, edit.end),
-      options: edit.options || { description: 'Revision preview', stickiness: 1, showIfCollapsed: true,
-        inlineClassName: edit.end > edit.start ? 'mew-review-current' : undefined,
-        after: edit.text ? { content: edit.text, inlineClassName: 'mew-review-proposed', cursorStops: 0 } : undefined }
-    })), ...decorations]);
-  }
-  function opposite(state) {
-    const layout = state.provider.presentation?.(state.context, current(state));
-    if (!layout?.switchable) return null;
-    const request = { ...state.context.request, side: layout.side === 'pdf' ? 'html' : 'pdf' };
-    const peer = state.provider.presentation({ ...state.context, request }, current(state));
-    return peer?.host && peer.host !== window.ReplacementReview ? { ...peer, request } : null;
-  }
-  function contextCurrent(provider, context) {
-    return context.snapshot === context.documentModel.snapshot && (!provider.isCurrent || provider.isCurrent(context));
+  function bindSuggestions(editor, provide, plans) {
+    editor.bindReviewSuggestions(provide, () => session?.context.editor === editor && valid() ? session : null, plans);
   }
   function valid() {
     return session && !session.stale && session.context.editor.document === session.context.documentModel
-      && contextCurrent(session.provider, session.context);
+      && session.context.snapshot === session.context.documentModel.snapshot
+      && (!session.provider.isCurrent || session.provider.isCurrent(session.context));
   }
-  function validateCandidates(result, previous) {
-    const choices = new Map(), items = result.items || result;
-    for (const item of items) {
-      if (typeof item.id !== 'string' || choices.has(item.id) || !item.options?.length) throw new Error(t`候选必须有唯一 id 和修改选项`);
-      choices.set(item.id, result.choices?.get(item.id) || previous?.get(item.id) || item.options[0].id);
-      const ids = item.options.map(value => value.id);
-      if (ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length) throw new Error(t`修改选项必须有唯一 id`);
+  function validateCandidates(result) {
+    const items = result.items || result, positions = new Map();
+    for (const [index, item] of items.entries()) {
+      if (typeof item.id !== 'string' || positions.has(item.id) || !item.options?.length)
+        throw new Error(t`候选必须有唯一 id 和修改选项`);
+      positions.set(item.id, index);
     }
-    return { items, choices, selection: result.selection };
+    return { items, positions, selection: result.selection, partial: !!result.partial };
   }
   function toggle(provider, enabled) {
-    if (provider.available?.() === false) return;
+    if (!provider?.setEnabled || provider.available?.() === false) return;
     provider.setEnabled(enabled);
-    if (!enabled && (session?.provider === provider || lastRequest?.id === provider.id)) close();
+    if (!enabled && lastRequest?.id === provider.id) close();
     updateMenu();
   }
+  window.addEventListener('message', event => {
+    if (event.data?.type !== 'reviewToggle') return;
+    const provider = providers.get(event.data.id);
+    toggle(provider, provider?.isEnabled?.() === false);
+  });
   function updateMenu() {
-    const toggles = [...providers.values()].filter(provider => provider.setEnabled && provider.available?.() !== false);
-    for (const [editor, state] of editorSuggestions) {
-      state.actions.forEach(action => action.dispose());
-      state.actions = toggles.map((provider, index) => editor.addAction({
-        id: `replacement-review.toggle.${provider.id}`,
-        label: provider.isEnabled?.() !== false ? t`关闭${provider.label}` : t`启用${provider.label}`,
-        contextMenuGroupId: 'replacement-review.settings', contextMenuOrder: index + 1,
-        run: () => toggle(provider, provider.isEnabled?.() === false)
-      }));
-    }
     if (!menu) return;
     menu.replaceChildren();
-    if (!providers.size) menu.append(element('span', { textContent: t`暂无可用的审阅功能` }));
+    if (!providers.size) { const hint = document.createElement('span'); hint.textContent = t`暂无可用的审阅功能`; menu.append(hint); }
     for (const provider of providers.values()) {
-      const row = element('div', { className: 'review-feature' });
+      const row = document.createElement('div'); row.className = 'review-feature';
       if (provider.setEnabled) {
-        const input = element('input', { type: 'checkbox', checked: provider.isEnabled?.() !== false,
-          disabled: provider.available?.() === false, onchange: () => toggle(provider, input.checked) });
+        const label = document.createElement('label'), input = document.createElement('input');
+        input.type = 'checkbox'; input.checked = provider.isEnabled?.() !== false;
+        input.disabled = provider.available?.() === false;
         input.setAttribute('aria-label', t`启用${provider.label}`);
-        row.append(element('label', {}, input, ...(provider.toggleOnly ? [provider.label] : [])));
+        input.onchange = () => toggle(provider, input.checked);
+        label.append(input);
+        if (provider.toggleOnly) label.append(document.createTextNode(provider.label));
+        row.append(label);
       }
-      if (!provider.toggleOnly) row.append(element(provider.locator || provider.provide ? 'button' : 'span', {
-        textContent: provider.label, ...(provider.locator || provider.provide ? { type: 'button', onclick: () => {
-          const overflow = menu.closest('details'); if (overflow) overflow.open = false; void open(provider.id);
-        } } : {}) }));
-      menu.append(row);
+      if (provider.toggleOnly) { menu.append(row); continue; }
+      const button = document.createElement((provider.locator || provider.provide) ? 'button' : 'span'); button.textContent = provider.label;
+      if (provider.locator || provider.provide) { button.type = 'button'; button.onclick = () => { const overflow = menu.closest('details'); if (overflow) overflow.open = false; void open(provider.id); }; }
+      row.append(button); menu.append(row);
     }
   }
-  function clearPreview() {
-    const previous = view?.getModel();
-    view?.setModel(null);
-    // Monaco releases the previous diff view model on the next event-loop turn.
-    if (previous) setTimeout(() => { previous.original.dispose(); previous.modified.dispose(); }, 0);
-  }
-  function mount(target) {
-    const api = target?.getDomNode()?.ownerDocument.defaultView.monaco;
-    if (!api || !['addContentWidget', 'layoutContentWidget', 'removeContentWidget'].every(name => typeof target?.[name] === 'function')) return;
-    widget = {
-      editor: target,
-      getId: () => 'mew.replacement-review', getDomNode: () => panel,
-      allowEditorOverflow: false, suppressMouseDown: false,
-      getPosition() {
-        if (panel.hidden) return null;
-        const range = session?.anchor;
-        return { position: range ? { lineNumber: range.startLineNumber, column: range.startColumn } : target.getPosition(),
-          preference: [api.editor.ContentWidgetPositionPreference.ABOVE, api.editor.ContentWidgetPositionPreference.BELOW] };
-      }
-    };
-    panel.dataset.contentWidget = '';
-    panel.style.cssText = '';
-    target.addContentWidget(widget);
-  }
-  function close(dismiss = true, restoreFocus = true) {
+  function close(dismiss = true, restoreFocus = true, position = null) {
     panelMoved = false;
     cancelAnimationFrame(placementFrame); placementFrame = null;
-    clearTimeout(manualTimer); manualTimer = null; composing = false;
+    clearTimeout(manualTimer); manualTimer = null;
     ++generation; lastRequest?.controller?.abort();
     disposals.splice(0).forEach(dispose => dispose());
-    revisionMarks.clearMarks();
-    clearPreview(); panel.hidden = true; lastRequest = null; noticeLayout = null;
-    if (widget) { widget.editor.removeContentWidget(widget); widget = null; document.body.append(panel); delete panel.dataset.contentWidget; panel.removeAttribute('widgetid'); panel.style.cssText = ''; }
+    panel.hidden = true; lastRequest = null; noticeLayout = null;
     const previous = session, context = previous?.context; session = null;
-    editorSuggestions.get(context?.editor)?.refreshActions();
     previous?.provider.onClose?.(context);
     if (dismiss && previous && context.editor.getModel() === context.model) {
       const selected = context.editor.getSelection();
-      if (selected && restoreFocus && !selected.isEmpty()) context.editor.setPosition(selected.getPosition(), 'replacement-review-close');
+      if (selected && (position || restoreFocus && !selected.isEmpty())) context.editor.setPosition(position || selected.getPosition(), 'replacement-review-close');
     }
-    if (dismiss && previous) opposite(previous)?.host.close(false, false);
     const detail = dismiss && previous && { id: previous.provider.id, editor: context.editor, model: context.model };
     if (detail) window.dispatchEvent(new CustomEvent('replacement-review-closed', { detail }));
-    const owner = context?.editor.getDomNode()?.ownerDocument.defaultView;
-    if (detail && owner && owner !== window) owner.dispatchEvent(new owner.CustomEvent('replacement-review-closed', { detail }));
-    if (dismiss && restoreFocus && panel.dataset.side !== 'pdf') context?.editor.focus();
   }
   function stale(event) {
     if (!session) return;
+    ++generation;
     const saved = session;
-    if (!saved.stale) saved.resumeOffset = saved.anchorOffset ?? 0;
-    saved.stale = true; ++generation; clearPreview(); revisionMarks.clearMarks();
-    // Monaco change offsets refer to the source before this event.
-    const offset = saved.resumeOffset ?? saved.anchorOffset ?? 0;
-    saved.resumeOffset = offset + (event?.changes || []).reduce((delta, change) => delta + (
-      change.rangeOffset >= offset ? 0 : change.rangeOffset + change.rangeLength <= offset
-        ? change.text.length - change.rangeLength : change.rangeOffset - offset
-    ), 0);
+    // Native document changes use offsets in the previous source.
+    const offset = saved.stale ? saved.resumeOffset : saved.anchorOffset ?? 0;
+    let resume = offset;
+    for (const { rangeOffset, rangeLength, text } of event?.changes || []) {
+      if (rangeOffset >= offset) continue;
+      resume += rangeOffset + rangeLength <= offset ? text.length - rangeLength : rangeOffset - offset;
+    }
+    saved.resumeOffset = resume;
+    saved.stale = true;
     clearTimeout(manualTimer);
     message(t`正在自动重新计算差异…`); controls();
-    if (!composing) manualTimer = setTimeout(() => void refreshAfterEdit(saved), 350);
+    manualTimer = setTimeout(() => void refreshAfterEdit(saved), 350);
   }
-  function refreshAfterEdit(saved, priority = false, focus = false) {
+  function refreshAfterEdit(saved, priority = false) {
     if (saved.refreshTask) return saved.refreshTask;
-    if (session !== saved || !saved.stale || composing || saved.context.editor.getModel() !== saved.context.model || saved.provider.available?.(saved.context.editor) === false) return Promise.resolve();
-    const request = ++generation, snapshot = saved.context.documentModel.snapshot, { source, version } = snapshot;
-    const context = { ...saved.context, source, version, snapshot, request: { side: saved.context.request?.side } };
-    let resolveReady;
-    const task = saved.refreshTask = new Promise(resolve => { resolveReady = resolve; });
+    const { provider, context: previous } = saved;
+    const { editor, model, documentModel } = previous;
+    if (session !== saved || !saved.stale) return;
+    if (editor.getModel() !== model || provider.available?.(editor) === false) return;
+    const { snapshot } = documentModel, request = ++generation;
+    const context = { ...previous, ...snapshot, snapshot, request: { side: previous.request?.side } };
+    // The first accepted batch releases Apply while the full queue continues.
+    const { promise, resolve } = Promise.withResolvers();
+    saved.refreshTask = promise;
     const ready = () => {
-      if (saved.refreshTask === task) saved.refreshTask = null;
-      resolveReady();
+      if (saved.refreshTask === promise) saved.refreshTask = null;
+      resolve();
     };
     const accept = result => {
-      if (session !== saved || request !== generation || !contextCurrent(saved.provider, context)) return false;
-      const { items, choices, selection } = validateCandidates(result, saved.choices);
-      const selectedId = !saved.stale && saved.items[saved.position]?.id;
-      let found = selectedId ? items.findIndex(item => item.id === selectedId) : -1;
-      if (found < 0) found = items.findIndex(item => {
-        const range = item.range || saved.provider.content({ ...saved, context, items, choices }, item).range;
-        return range && (saved.context.model.getOffsetAt({ lineNumber: range.endLineNumber, column: range.endColumn }) > saved.resumeOffset
-          || saved.context.model.getOffsetAt({ lineNumber: range.startLineNumber, column: range.startColumn }) >= saved.resumeOffset);
-      });
-      Object.assign(saved, { items, choices, selection, position: found < 0 ? items.length : found,
-        context, stale: false, partial: !!result.partial });
-      // An applied replacement advances like the navigation buttons do: the source
-      // selection moves to the current candidate, so the PDF highlights it at once.
-      render(!focus);
+      if (session !== saved || request !== generation) return false;
+      if (model.getValue() !== snapshot.source || model.getVersionId?.() !== snapshot.version) return false;
+      if (provider.isCurrent && !provider.isCurrent(context)) return false;
+      const queue = validateCandidates(result);
+      if (!saved.stale) queue.position = queue.positions.get(saved.items[saved.position]?.id);
+      if (queue.position === undefined) {
+        const state = { context, items: queue.items };
+        queue.position = queue.items.findIndex(item => {
+          const range = item.range || provider.content(state, item).range;
+          if (!range) return false;
+          return model.getOffsetAt({ lineNumber: range.endLineNumber, column: range.endColumn }) > saved.resumeOffset
+            || model.getOffsetAt({ lineNumber: range.startLineNumber, column: range.startColumn }) >= saved.resumeOffset;
+        });
+        if (queue.position < 0) queue.position = queue.items.length;
+      }
+      Object.assign(saved, queue, { context, stale: false });
+      render(true);
       return true;
     };
-    const provide = async () => saved.provider.locator ? saved.provider.locator.reviewItems({ ...context,
-        priority: priority ? { offset: saved.resumeOffset } : undefined,
-        onProgress: partial => {
-          if (!accept(partial)) return false;
-          ready();
-          return new Promise(resolve => {
-            const painted = () => setTimeout(() => resolve(session === saved && request === generation), 0);
-            if (document.visibilityState === 'hidden') painted();
-            else requestAnimationFrame(painted);
-          });
-        }
-      }) : saved.provider.provide(context);
-    void provide().then(accept).catch(error => {
+    const onProgress = async partial => {
+      if (!accept(partial)) return false;
+      ready();
+      if (document.visibilityState !== 'hidden') await new Promise(requestAnimationFrame);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      return session === saved && request === generation;
+    };
+    void (async () => {
+      const result = provider.locator ? await provider.locator.reviewItems({ ...context, onProgress,
+        priority: priority ? { offset: saved.resumeOffset } : undefined }) : await provider.provide(context);
+      accept(result);
+    })().catch(error => {
       if (session === saved && request === generation) message(error.message);
     }).finally(() => {
       ready();
-      if (session === saved && saved.stale && !composing && request !== generation && !saved.refreshTask)
+      if (session === saved && saved.stale && request !== generation && !saved.refreshTask)
         manualTimer = setTimeout(() => void refreshAfterEdit(saved), 0);
     });
-    return task;
+    return promise;
   }
 
   function controls() {
-    const item = current(), currentVersion = valid(), busy = !!(session?.applying || session?.saving);
-    const canApply = currentVersion && !!item && !busy && !session.waitingApply && session.provider.apply && session.content?.apply !== false;
-    get('apply').disabled = !currentVersion || !item || busy;
-    for (const name of ['advance', 'all']) get(name).disabled = !canApply;
-    get('save').disabled = !workspace()?.save || !canApply;
+    const item = current(), blocked = !valid() || session.action === 'apply';
+    const ready = !blocked && item && !session.action;
+    const canApply = ready && session.provider.apply && session.content?.apply !== false;
+    get('preview-diff').disabled = !ready;
+    get('all').disabled = !canApply;
+    get('save').disabled = !window.readerMonaco?.save || !canApply;
     get('save').textContent = session?.stale ? t`更新中....` : t`替换&保存`;
-    const blocked = !currentVersion || !!session?.applying;
-    const range = current()?.queueRange || [session?.position ?? 0, session?.position ?? 0];
-    get('prev').disabled = blocked || (session?.position ?? 0) <= 0;
-    get('next').disabled = blocked || (session?.position ?? 0) >= session.items.length - 1;
-    get('position').textContent = session ? `${range[0] === range[1] ? Math.min(range[0] + 1, session.items.length) : `${range[0] + 1}–${range[1] + 1}`} / ${session.items.length}${session.partial ? '+' : ''}` : '';
+    const { position = 0, items = [], partial } = session || {};
+    get('prev').disabled = blocked || position <= 0;
+    get('next').disabled = blocked || position >= items.length - 1;
+    const [first, last] = item?.queueRange || [position, position];
+    const label = first === last ? Math.min(first + 1, items.length) : `${first + 1}–${last + 1}`;
+    get('position').textContent = session ? `${label} / ${items.length}${partial ? '+' : ''}` : '';
+  }
+  function subscribe(target, event, callback) {
+    const listener = target[event]?.(callback);
+    if (listener) disposals.push(() => listener.dispose());
   }
   async function open(id, suppliedEditor, focusId, fallbackPosition = 0, requestData = null) {
-    const provider = providers.get(id), target = suppliedEditor || window.mewWorkbench?.editor || window.readerMonaco?.editor;
+    const provider = providers.get(id), target = suppliedEditor || window.readerMonaco.editor;
     const placement = provider?.presentation?.({ editor: target, request: requestData });
-    if (placement?.host && placement.host !== window.ReplacementReview) return placement.host.open(id, target, focusId, fallbackPosition, requestData);
     close(false); noticeLayout = placement;
     lastRequest = { id, editor: target, focusId };
     panel.hidden = false;
-    panel.classList.toggle('compact', !!provider?.compact);
-    get('expanded').hidden = !!provider?.compact;
-    if (provider?.compact) get('expanded').open = false;
     get('prev').parentElement.hidden = false;
-    get('advance').hidden = false;
-    get('title').textContent = provider?.label || t`审阅`; get('options').replaceChildren(); get('comparison').replaceChildren(); controls();
+    get('title').textContent = provider?.label || t`审阅`;
+    get('comparison').replaceChildren();
+    controls();
     if (!provider || !target?.getModel() || provider.available?.(target) === false) { message(t`编辑器或审阅文档尚未就绪。`); place(); return; }
     bindSuggestions(target);
     if (provider.isEnabled?.() === false) { message(t`请先在菜单中启用此功能。`); place(); return; }
-    if (placement?.side !== 'pdf') {
-      target.getDomNode()?.ownerDocument.defaultView.readerMonaco?.showSource?.();
-      mount(target);
-    }
     const request = ++generation, controller = lastRequest.controller = new AbortController();
     const model = target.getModel(), snapshot = target.document.snapshot, { source, version } = snapshot;
     const context = { ...requestData?.snapshot?.context, editor: target, model, source, version,
       signal: controller.signal, documentModel: target.document, snapshot, request: requestData };
-    for (const [event, callback] of Object.entries({
-      onDidChangeModel: () => close(), onDidDispose: () => close(false, false),
-      onDidChangeModelContent: event => { if (!session?.applying) stale(event); },
-      onDidCompositionStart: () => { composing = true; clearTimeout(manualTimer); },
-      onDidCompositionEnd: () => {
-        composing = false;
-        if (session?.stale) { const saved = session; manualTimer = setTimeout(() => void refreshAfterEdit(saved), 0); }
-      },
-      // Monaco tracks content widgets while scrolling; only fallback positioning needs this.
-      ...(!widget && { onDidScrollChange: queuePlace }), onDidLayoutChange: queuePlace
-    })) {
-      const listener = target[event]?.(callback);
-      if (listener) disposals.push(() => listener.dispose());
-    }
+    subscribe(target, 'onDidChangeModel', () => close());
+    subscribe(target, 'onDidDispose', () => close(false, false));
+    subscribe(target, 'onDidChangeModelContent', event => {
+      if (session?.action !== 'apply') stale(event);
+    });
     // Keep an opening session so typing while extraction runs schedules a fresh calculation.
-    session = { provider, context, items: [], position: 0, choices: new Map() };
+    session = { provider, context, items: [], position: 0 };
     if (placement?.container) {
       const container = placement.container;
       container.addEventListener('scroll', queuePlace); disposals.push(() => container.removeEventListener('scroll', queuePlace));
@@ -544,43 +599,31 @@
       const result = snapshot?.context.model === model && snapshot.context.source === source && snapshot.context.version === version
         ? snapshot : provider.locator ? await provider.locator.reviewItems(context) : await provider.provide(context);
       if (request !== generation || providers.get(id) !== provider) return;
-      if (target.getModel() !== model || !contextCurrent(provider, context)) { stale(); return; }
-      const { items, choices, selection } = validateCandidates(result, snapshot?.choices);
-      let found = items.findIndex(item => item.id === focusId);
-      if (selection && !requestData?.candidateId) found = selection.queueRange[0];
-      Object.assign(session, { items, selection,
-        position: found >= 0 ? found : Math.max(0, Math.min(fallbackPosition, items.length - 1)),
-        choices, partial: !!(result.partial || snapshot?.partial) });
-      render(!!requestData, !!requestData?.mirror);
+      if (target.getModel() !== model || model.getValue() !== source || model.getVersionId?.() !== version
+        || (provider.isCurrent && !provider.isCurrent(context))) { stale(); return; }
+      const queue = validateCandidates(result);
+      queue.position = requestData?.candidateId ? undefined : queue.selection?.queueRange[0];
+      queue.position ??= queue.positions.get(focusId) ?? Math.max(0, Math.min(fallbackPosition, queue.items.length - 1));
+      queue.partial ||= !!snapshot?.partial;
+      Object.assign(session, queue);
+      render(!!requestData);
     } catch (error) { if (request === generation) {
       if (provider.isCurrent && !provider.isCurrent(context)) stale();
       else { message(error.message); controls(); }
     } }
     finally { if (lastRequest?.controller === controller) delete lastRequest.controller; }
   }
-  function render(preserveSelection = false, mirrored = false) {
+  function render(preserveSelection = false) {
     if (!session) return;
-    const item = current(), { editor, model, source, version } = session.context;
-    if (session.stale) {
-      clearPreview(); revisionMarks.clearMarks();
-    }
-    const peer = opposite(session);
+    const item = current(), { editor, model } = session.context;
+    const content = session.content = session.provider.content(session, item);
     panel.hidden = false;
-    session.content = session.provider.content?.(session, item) || {};
-    const content = session.content;
-    let previewEnabled = false;
-    try { previewEnabled = !session.stale && localStorage.getItem(previewKey) === 'true'; } catch {}
-    get('apply').setAttribute('aria-pressed', String(previewEnabled));
-    if (!session.stale && !session.partial) editorSuggestions.get(editor)?.refreshActions();
-    get('options').replaceChildren(); controls();
-    message(content.message || ''); comparison(content.comparison);
     get('title').textContent = content.title || session.provider.label;
-    for (const name of ['advance', 'expanded', 'all']) get(name).hidden = content[name] === false;
+    get('all').hidden = content.all === false;
+    message(content.message || '');
+    comparison(content.comparison);
+    controls();
     if (item) {
-      get('options').append(...(content.options || []).map(value => element('label', {}, element('input', {
-        type: 'radio', name: 'review-choice', checked: session.choices.get(item.id) === value.id,
-        onchange: () => { session.choices.set(item.id, value.id); render(); }
-      }), value.label)));
       const range = preserveSelection && editor.getSelection() || content.range;
       session.anchor = content.range ? model.validateRange(content.range) : range;
       if (range && !session.stale) {
@@ -588,107 +631,132 @@
         if (!preserveSelection) editor.setSelection(session.anchor);
         editor.revealRangeInCenterIfOutsideViewport(session.anchor);
       }
-      session.provider.onSelect?.(item, session.context, session.items, previewEnabled);
+      session.provider.onSelect?.(item, session.context, session.items);
     } else session.provider.onClose?.(session.context);
-    if (!session.stale && editor.getDomNode()?.ownerDocument === document) {
-      paintRevision(editor, model, [model, version ?? source, item, session.choices.get(item?.id), previewEnabled],
-        previewEnabled ? selectedEdits() : [], previewEnabled ? content.previewDecorations : []);
+    place(editor);
+  }
+  function hoverContent(provider, context, item, items, content = provider.content({ context, items }, item)) {
+    const { editor, model } = context;
+    const command = `${editor.getId()}:mew.pdf-difference`;
+    const request = { model: model.uri.toString(), version: model.getVersionId(), id: item.id };
+    if (item.selection) request.selection = { html: item.comparison.html, pdf: item.comparison.pdf,
+      start: item.sourceStart, end: item.sourceEnd, missing: item.missing };
+    const link = (label, data) => `[${label}](command:${command}?${encodeURIComponent(JSON.stringify([data]))})`;
+    const escape = text => text.replace(/[\\`*_{}\[\]()#+.!<>|~-]/g, '\\$&');
+    const isTrusted = { enabledCommands: [command] };
+    if (item.missing) return { value: `${link('PDF:', request)} ${content.message}`, isTrusted };
+    const rows = content.comparison.map(row => {
+      let text = row.parts.map(part => part.text).join('');
+      if (!item.font) text = JSON.stringify(text.trim() ? text : '');
+      return `${row.label === 'PDF' ? link('PDF:', request) : row.label + ':'} ${escape(text)}`;
+    });
+    if (content.apply) rows.push(link(t`替换&保存`, { ...request, save: true }));
+    return { value: rows.join('\n\n'), isTrusted };
+  }
+  function showHover(provider, context, item, items, source = { start: item.sourceStart, end: item.sourceEnd }, focus = false) {
+    const content = provider.content({ context, items }, item);
+    const hover = [hoverContent(provider, context, item, items, content)];
+    for (const value of items) {
+      if (value === item || !value.font) continue;
+      if (value.sourceStart < source.end && value.sourceEnd > source.start)
+        hover.push(hoverContent(provider, context, value, items));
     }
-    void preview(); place(editor);
-    if (!mirrored && peer) peer.host.mirror(session, { ...peer.request, mirror: true, snapshot: { ...session } });
+    context.editor.showReviewHover(content.range, hover, focus);
   }
   function comparison(rows = []) {
-    get('comparison').replaceChildren(...rows.map(row => element('div', {}, ...(row.label ? [`${row.label}: `] : []),
-      ...(row.parts || []).map(part => element(part.changed ? 'mark' : 'span', {
-        textContent: part.text, ...(part.changed && part.source && session?.provider.selectComparison ? {
-          style: 'cursor:pointer', onclick: () => { if (valid()) session.provider.selectComparison(session.context, part); }
-        } : {}) })))));
+    get('comparison').replaceChildren();
+    for (const row of rows) {
+      const line = document.createElement('div');
+      if (row.label) line.append(`${row.label}: `);
+      for (const part of row.parts || []) {
+        const span = document.createElement(part.changed ? 'mark' : 'span'); span.textContent = part.text; line.append(span);
+        if (part.changed && part.source && session?.provider.selectComparison) {
+          span.style.cursor = 'pointer'; span.onclick = () => { if (valid()) session.provider.selectComparison(session.context, part); };
+        }
+      }
+      get('comparison').append(line);
+    }
   }
   function showNotice({ title = '', message: text, comparison: rows, anchor, layout }) {
-    if (layout?.host && layout.host !== window.ReplacementReview) return layout.host.showNotice({ title, message: text, comparison: rows, anchor, layout });
     close(); panel.hidden = false; noticeLayout = { ...layout, anchor: layout?.anchor || anchor };
-    panel.classList.add('compact');
-    get('title').textContent = title; get('options').replaceChildren();
-    for (const name of ['switch', 'advance', 'expanded']) get(name).hidden = true;
+    get('title').textContent = title;
     comparison(rows); message(text || ''); controls(); get('prev').parentElement.hidden = true; place();
   }
   function openForSelection(id, target, focusId, request) {
-    if (session?.applying || session?.saving) return;
-    if (session?.stale && session.provider.id === id && session.context.editor === target) return;
-    if (session?.provider.id === id && session.context.editor === target && valid()) {
+    const sameSession = session?.provider.id === id && session.context.editor === target;
+    if (session?.action || (sameSession && session.stale)) return;
+    if (sameSession && valid()) {
       const sameInteraction = request?.interactionId !== undefined && request.interactionId === session.context.request?.interactionId;
       // Selection synchronization after our own navigation is not a new review request.
       if (sameInteraction && target.getSelection()?.equalsRange(session.anchor)) { place(target); return; }
       const previousSource = session.context.request?.notice?.source, source = request?.notice?.source;
-      const sameSelection = source && previousSource && ['index', 'start', 'end'].every(key => source[key] === previousSource[key]);
+      const sameSelection = source && previousSource && source.index === previousSource.index
+        && source.start === previousSource.start && source.end === previousSource.end;
       session.context.request = { ...session.context.request, ...request, side: session.context.request?.side };
-      if (sameSelection && (sameInteraction || current()?.selection) || sameInteraction && session.provider.containsSelection?.(current(), request)) { place(target); return; }
-      const at = request?.candidateId ? session.items.findIndex(item => item.id === focusId) : -1;
-      if (at >= 0) { if (at !== session.position) { session.position = at; render(true); } else place(target); return; }
+      if (sameInteraction && (sameSelection || session.provider.containsSelection?.(current(), request))) { place(target); return; }
+      const at = session.positions?.get(focusId);
+      if (at !== undefined && (request?.candidateId || sameSelection && session.selection)) {
+        if (at === session.position) return place(target);
+        session.position = at;
+        return render(true);
+      }
+      // A broader selected passage can contain the current character candidate.
+      if (sameSelection && session.selection && session.provider.containsSelection?.(current(), request)) { place(target); return; }
     }
     if (lastRequest?.controller && lastRequest.id === id && lastRequest.editor === target && lastRequest.focusId === focusId) return;
     return open(id, target, focusId, 0, request);
   }
   async function preview() {
-    if (get('expanded').hidden || !get('expanded').open || !valid() || !current()) return;
-    const saved = session, { model, source } = saved.context, request = ++generation;
+    const item = current();
+    if (!item || !valid()) return;
+    const saved = session, { editor, documentModel, source } = saved.context;
     try {
-      const api = await window.MewEditorCore.loadMonaco();
-      if (session !== saved || request !== generation || !valid() || !get('expanded').open) return;
-      const data = session.provider.preview ? await session.provider.preview(session, get('file').checked)
-        : { before: source, after: source, language: model.getLanguageId() };
-      if (!data || session !== saved || request !== generation || !valid()) return;
-      const { before, after, language = 'plaintext' } = data;
-      if (!view) view = api.editor.createDiffEditor(get('preview'), { automaticLayout: true, readOnly: true, originalEditable: false,
-        renderSideBySide: false, minimap: { enabled: false }, scrollBeyondLastLine: false, diffAlgorithm: 'advanced' });
-      clearPreview();
-      const modified = saved.provider.preview ? after
-        : new window.MewEditorCore.DocumentModel({ text: after }).applyEdits(selectedEdits(get('file').checked)).source;
-      view.setModel({ original: api.editor.createModel(before, language), modified: api.editor.createModel(modified, language) });
-    } catch (error) { if (session === saved && request === generation) { clearPreview(); message(error.message); } }
+      const edits = saved.content.edits ?? item.options[0].edits;
+      await editor.previewReview({ before: source, after: source, edits: documentModel.validateEdits(edits) });
+    } catch (error) { if (session === saved) message(error.message); }
   }
   async function apply(all) {
-    const saved = session, model = saved?.context.model, position = saved?.position;
-    if (saved?.waitingApply) return;
-    if (saved?.refreshTask || saved?.stale && !composing)
-      await (saved.waitingApply = refreshAfterEdit(saved)).finally(() => { saved.waitingApply = null; });
-    if (session !== saved || !valid()) return;
-    if (!current() || !saved.provider.apply || saved.applying) return;
-    saved.applying = true; controls();
+    const saved = session, owner = window.readerMonaco;
+    if (!saved || get(all ? 'all' : 'save').disabled || !valid()) return;
+    const { context, position, items } = saved, { editor, model } = context;
+    saved.action = 'apply';
+    controls();
     try {
-      // Providers receive candidate data; session lifecycle remains owned here.
-      const result = await saved.provider.apply({ ...saved, item: current(saved), context: { ...saved.context } }, all);
-      if (session !== saved) return true;
-      if (result.offset !== undefined) {
-        saved.resumeOffset = result.offset; saved.stale = true;
-        if (result.position !== undefined) { saved.position = result.position; panelMoved = false; }
-        render(true);
-        // Paint the advanced candidate before the replacement clears it, exactly like a
-        // navigation step. Hidden windows have no animation frame to wait for.
-        await new Promise(resolve => document.visibilityState === 'hidden'
-          ? setTimeout(resolve, 0) : requestAnimationFrame(() => setTimeout(resolve, 0)));
-        if (session !== saved) return;
-        await result.apply?.();
-        await refreshAfterEdit(saved, result.priority, true);
-        return true;
+      const result = await saved.provider.apply({ item: current(), items, position, context }, all);
+      if (session !== saved) return;
+      saved.resumeOffset = result.offset;
+      saved.stale = true;
+      if (result.position !== undefined) { saved.position = result.position; panelMoved = false; }
+      render(true);
+      await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      if (session !== saved) return;
+      await result.apply?.();
+      await refreshAfterEdit(saved, result.priority);
+      if (all) return;
+
+      // A popup refresh must not cancel saving an already applied replacement.
+      saved.action = 'save';
+      controls();
+      if (editor.getModel() !== model) throw new Error(t`文件已切换，未保存替换。`);
+      const source = model.getValue();
+      if (await owner.save({ followPdf: false, model }) === false) throw new Error(t`保存失败，修改仍未保存，请重试。`);
+      if (session === saved && model.getValue() === source) {
+        if (valid()) render();
+        else message(t`已保存。差异更新中…`);
       }
-      const snapshot = saved.context.documentModel.snapshot;
-      Object.assign(saved, { ...validateCandidates(result, saved.choices),
-        position: result.position, context: { ...saved.context, ...snapshot, snapshot, ...result.context } });
-      if (saved.context.request) saved.context.request = { ...saved.context.request, snapshot: null };
-      if (!valid()) { stale(); return; }
-      render();
-      return true;
     } catch (error) {
       if (session !== saved) return;
-      saved.position = position; saved.stale = false;
-      if (model.getValue() !== saved.context.source) stale();
-      else render(true);
+      if (saved.action === 'apply') {
+        saved.position = position;
+        saved.stale = false;
+        if (model.getValue() !== context.source) stale();
+        else render(true);
+      }
       message(error.message);
-    } finally { saved.applying = false; controls(); }
+    } finally { saved.action = null; controls(); }
   }
   function navigate(direction) {
-    if (!valid() || session.applying) return;
+    if (!valid() || session.action === 'apply') return;
     const next = session.position + direction;
     if (next >= 0 && next < session.items.length) { session.position = next; render(); }
   }
@@ -698,29 +766,25 @@
     });
   }
   function place(target = session?.context.editor) {
-    if (panel.hidden || panelMoved) return;
-    const layout = session?.provider.presentation?.(session.context, current()) || noticeLayout, pdfSide = layout?.side === 'pdf', compact = panel.classList.contains('compact');
-    const node = pdfSide ? layout.container : target?.getDomNode(), rect = node?.getBoundingClientRect();
-    panel.dataset.side = layout?.side || 'html';
-    get('switch').hidden = !layout?.switchable;
-    get('switch').textContent = layout?.switchLabel || '';
+    if (panel.hidden) return;
+    get('switch').hidden = target?.splitView !== true;
+    if (panelMoved) return;
+    const layout = session?.provider.presentation?.(session.context, current()) || noticeLayout;
+    const rect = (layout?.container || document.getElementById('stage')).getBoundingClientRect();
     const left = Math.max(8, rect?.left || 8), right = Math.min(innerWidth - 8, rect?.right || innerWidth - 8);
-    panel.style.width = compact ? 'max-content' : `${Math.max(0, Math.min(640, right - left))}px`;
-    panel.style.maxWidth = `${Math.max(0, Math.min(compact ? 560 : 640, right - left))}px`;
+    panel.style.width = 'max-content';
+    panel.style.maxWidth = `${Math.max(0, Math.min(560, right - left))}px`;
     panel.style.maxHeight = `${Math.max(100, Math.min(innerHeight - 16, (rect?.height || innerHeight) * .75))}px`;
-    if (widget) { widget.editor.layoutContentWidget(widget); return; }
-    const range = session?.anchor;
-    const position = !pdfSide && range ? target.getScrolledVisiblePosition({ lineNumber: range.startLineNumber, column: range.startColumn }) : null;
     const top = Math.max(8, rect?.top || 8), bottom = Math.min(innerHeight - 8, rect?.bottom || innerHeight - 8);
     const fragment = layout?.anchor;
-    const anchor = Math.max(top, Math.min(bottom, fragment?.top ?? (rect?.top || 0) + (position?.top ?? 40)));
+    const anchor = Math.max(top, Math.min(bottom, fragment?.top ?? (rect?.top || 0) + 40));
     const height = panel.getBoundingClientRect().height;
-    const end = fragment?.bottom ?? anchor + (position?.height || 20);
+    const end = fragment?.bottom ?? anchor + 20;
     const roomAbove = Math.max(0, anchor - top - 8), roomBelow = Math.max(0, bottom - end - 8);
     const useAbove = roomAbove >= height || roomAbove >= roomBelow;
     let available = Math.min(height, useAbove ? roomAbove : roomBelow);
     let y = useAbove ? anchor - available - 8 : end + 8;
-    if (pdfSide && layout.highlights?.length) {
+    if (layout?.highlights?.length) {
       let edge = top;
       available = 0;
       // Each free band ends above a highlight or starts below one.
@@ -737,11 +801,11 @@
     panel.style.visibility = !available ? 'hidden' : '';
     panel.style.maxHeight = `${available}px`;
     panel.style.top = `${y}px`;
-    panel.style.left = `${Math.max(left, Math.min(right - panel.offsetWidth, fragment?.left ?? left + (position?.left || 0)))}px`;
+    panel.style.left = `${Math.max(left, Math.min(right - panel.offsetWidth, fragment?.left ?? left))}px`;
   }
   get('position').ondblclick = () => { panelMoved = false; place(); };
   get('position').onpointerdown = event => {
-    if (panel.dataset.side !== 'pdf' || event.button !== 0) return;
+    if (event.button !== 0) return;
     const handle = event.currentTarget, box = panel.getBoundingClientRect();
     const dx = event.clientX - box.left, dy = event.clientY - box.top;
     handle.setPointerCapture(event.pointerId);
@@ -754,97 +818,48 @@
     };
     event.preventDefault();
   };
-  get('close').onclick = close;
   get('switch').onclick = () => {
-    if (!valid()) return;
-    const peer = opposite(session)?.host.window;
-    if (!peer || peer.closed) return;
-    peer.name ||= `mew-review-${crypto.randomUUID()}`;
-    window.open('', peer.name)?.focus();
-    peer.document.querySelector('.replacement-review [data-switch]')?.focus({ preventScroll: true });
+    const item = current();
+    if (item) showHover(session.provider, session.context, item, session.items, undefined, true);
+    else lastRequest?.editor.focus();
   };
-  document.getElementById('reviewBtn')?.addEventListener('click', () => void open('pdf-ocr', window.PdfSelection?.editor));
-  get('prev').onclick = () => void navigate(-1);
-  get('next').onclick = () => void navigate(1);
-  get('apply').onclick = () => {
-    if (!valid() || get('apply').disabled) return;
-    try { localStorage.setItem(previewKey, String(get('apply').getAttribute('aria-pressed') !== 'true')); } catch { return; }
-    render(true);
-  };
-  get('advance').onclick = () => void apply(false);
+  get('close').onclick = () => close();
+  get('preview-diff').onclick = () => void preview();
+  get('prev').onclick = () => navigate(-1);
+  get('next').onclick = () => navigate(1);
   get('all').onclick = () => apply(true);
-  get('save').onclick = async () => {
-    const saved = session, owner = workspace(), model = saved?.context.model;
-    if (!saved || !owner?.save || get('save').disabled) return;
-    saved.saving = true; controls();
-    try {
-      if (!await apply(false)) return;
-      // A popup refresh must not cancel saving an already applied replacement.
-      if (!owner.documents && saved.context.editor.getModel() !== model) throw new Error(t`文件已切换，未保存替换。`);
-      const source = model.getValue();
-      if (await owner.save({ followPdf: false, model: model }) === false) throw new Error(t`保存失败，修改仍未保存，请重试。`);
-      if (session === saved && model.getValue() === source) {
-        if (valid()) render();
-        else message(t`已保存。差异更新中…`);
-      }
-    }
-    catch (error) { if (session === saved) message(error.message); }
-    finally { saved.saving = false; controls(); }
-  };
-  get('file').onchange = () => void preview();
-  get('expanded').ontoggle = () => { void preview(); place(); };
+  get('save').onclick = () => apply(false);
   panel.addEventListener('keydown', event => { event.stopPropagation(); if (event.key === 'Escape') close(); });
   window.addEventListener('blur', () => { if (!document.hasFocus()) returningToWindow = true; });
   window.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.isComposing) revisionMarks.clearMarks();
     if (event.key === 'Escape' && !event.isComposing && !panel.hidden) {
-      event.preventDefault(); event.stopPropagation();
-      close(true, panel.contains(document.activeElement));
-      return;
+      event.preventDefault(); close(true, false);
     }
     if (document.hasFocus() && !['Alt', 'Control', 'Meta', 'Shift'].includes(event.key)
       && !(event.key === 'Tab' && event.altKey)) returningToWindow = false;
   }, true);
+  // Close after the PDF viewer updates interactionId, so pointerup cannot
+  // reopen the dismissed passage as a new interaction.
   document.addEventListener('pointerdown', event => {
-    // The click that returns to this window must not dismiss its review popup.
-    const returning = event.returningToWindow = returningToWindow || !document.hasFocus();
+    event.returningToWindow = returningToWindow;
     returningToWindow = false;
-    if (panel.hidden || returning || event.composedPath().includes(panel)) return;
-    if (event.target.closest?.('.lightBulbWidget, [class*="codicon-gutter-lightbulb"], .action-widget')) return;
-    const position = session?.context.editor.getTargetAtClientPoint(event.clientX, event.clientY)?.position;
-    const api = session?.context.editor.getDomNode()?.ownerDocument.defaultView.monaco;
-    if (position && session.anchor && api?.Range.containsPosition(session.anchor, position)) return;
-    // Monaco must retain the selection on pointerdown so it can start a text drag.
-    close(true, false);
-  }, true);
+    if (!panel.hidden && !event.composedPath().includes(panel)) close(true, false);
+  });
   new ResizeObserver(queuePlace).observe(panel);
   window.addEventListener('resize', queuePlace);
   document.fonts?.addEventListener('loadingdone', queuePlace);
-  window.addEventListener('storage', event => {
-    if ((event.key === previewKey || event.key === null) && valid()) render(true, true);
-  });
-  window.addEventListener('pagehide', () => { close(); view?.dispose(); for (const state of editorSuggestions.values()) state.dispose(); });
+  window.addEventListener('pagehide', () => close(false, false));
   window.ReplacementReview = {
-    window,
-    open, openForSelection, showNotice, close, bindSuggestions, refreshMenu: updateMenu,
-    mirror(saved, request) {
-      if (session?.provider.id === saved.provider.id && session.context.editor === saved.context.editor && session.context.model === saved.context.model) {
-        ++generation; clearTimeout(manualTimer);
-        Object.assign(session, { items: saved.items, position: saved.position,
-          choices: new Map(saved.choices), selection: saved.selection,
-          context: { ...saved.context, request }, stale: !!saved.stale, partial: !!saved.partial });
-        if (saved.stale) panelMoved = false;
-        render(true, true);
-      } else void open(saved.provider.id, saved.context.editor, saved.items[saved.position]?.id, saved.position, request);
-    },
-    isOpenFor(id, target) { return !panel.hidden && (session?.provider.id === id && session.context.editor === target || lastRequest?.id === id && lastRequest.editor === target); },
+    open, openForSelection, showNotice, close, bindSuggestions, hoverContent, showHover, refreshMenu: updateMenu, refreshPresentation: queuePlace,
+    isOpenFor(id, target) { return lastRequest?.id === id && lastRequest.editor === target; },
     invalidate(id, changed = () => true) { if (session?.provider.id === id && changed(session.context)) stale(); },
     register(provider) {
       if (!provider?.id || (!provider.locator && typeof provider.provide !== 'function' && typeof provider.setEnabled !== 'function')) throw new Error(t`功能需要 id 和 locator、provide(context) 或 setEnabled(enabled)`);
       if (providers.has(provider.id)) throw new Error(t`审阅功能已注册：${provider.id}`);
       providers.set(provider.id, provider); updateMenu();
-      return () => { if (session?.provider === provider || lastRequest?.id === provider.id) close(); providers.delete(provider.id); updateMenu(); };
+      return () => { if (lastRequest?.id === provider.id) close(); providers.delete(provider.id); updateMenu(); };
     }
   };
   updateMenu();
 })();
+}

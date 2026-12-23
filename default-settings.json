@@ -5,7 +5,7 @@
   "ink": "#000000",
   "invert": false,
   "horizontal": false,
-  "splitView": false,
+  "splitView": true,
   "scale": "page-width",
   "readingMode": "file",
   "textPercent": 53,

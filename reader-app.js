@@ -1,7 +1,7 @@
 import { t, setupLanguage } from "./i18n.js";
 import { user, volumes, preference, setPreference, root as ROOT } from "./home.js?v=7";
-import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=4";
-import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=21";
+import { DocumentModel, rectAtPoint, rangeContent } from "./document.js?v=5";
+import { previewAt, addNote, loadNotes, syncPanes, canCloseNotes } from "./notes.js?v=22";
 import { ReaderUI } from "./reader-ui.js?v=13";
 
 const BOOK_PATH = new URL("./book/", import.meta.url).pathname;
@@ -19,7 +19,7 @@ const ui = new ReaderUI({
   beforePdfOpen: canCloseNotes,
   pdfToggle: syncPanes,
   pdfGroup: (...args) => state.model?.bindPdf(...args),
-  layer: page => state.model?.highlight(page),
+  layer: page => state.model?.refresh(page),
   pdfPage(pageNumber) {
     const volume = volumes[state.volume];
     const page = htmlPageForPdf(volume, ui.pdfLabels, pageNumber);
@@ -265,7 +265,7 @@ async function navigate(targetVolume, targetPage, { replace = false, fromPdf = f
       pageDoc.node.setAttribute("aria-current", "page");
       prose.lang = pageDoc.node.lang;
       state.model?.bindPdf();
-      state.model = new DocumentModel(pageDoc.node);
+      state.model = new DocumentModel(pageDoc.node, showSelection);
       const label = n => (volume.pageLabel || "{page}").replace("{page}", n);
       const next = volume.pages[index + 1];
       ui.pdfSyncGroup = { startLabel: label(page), endLabel: next ? label(next) : null };

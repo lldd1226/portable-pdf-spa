@@ -1,7 +1,7 @@
 // Load the reader matchers without Monaco.
 window.PdfSelectionOptions = { nativeEditor: true };
 await import("./pdfdiff/pdf-connection.js");
-const { normalized, localTextDiff, lowerBound, PdfConnections } = window.PdfSelectionDiff;
+const { lowerBound, PdfConnections } = window.PdfSelectionDiff;
 
 export function rectAtPoint(range, { clientX: x, clientY: y }) {
   for (const rect of range.getClientRects()) {
@@ -51,33 +51,23 @@ export function rangeContent(range, { markdown = false, tag = "div", fallback = 
 }
 
 class TextIndex {
-  constructor(root, pdf = false) {
+  constructor(root) {
     this.nodes = [];
     this.ends = [];
     this.raw = "";
-    const walker = document.createTreeWalker(root, pdf ? NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT : NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const node = walker.currentNode;
-      const text = node.nodeName === "BR" ? "\n" : node.data;
+      const text = node.data;
       if (!text || node.parentElement.closest("script,style,.endOfContent")) continue;
       this.raw += text;
       this.nodes.push(node);
       this.ends.push(this.raw.length);
     }
-    if (pdf) this.normalize();
-  }
-
-  normalize() {
-    // Ignore PDF.js layout spaces while recording original DOM offsets.
-    const { text, starts, ends } = normalized(this.raw);
-    const keep = (_, i) => text[i] !== " ";
-    this.text = text.replaceAll(" ", "");
-    this.starts = starts.filter(keep);
-    this.stops = ends.filter(keep);
   }
 
   offset(node, pos) {
-    const text = node.nodeType === Node.TEXT_NODE || node.nodeName === "BR";
+    const text = node.nodeType === Node.TEXT_NODE;
     if (!text && node.nodeType !== Node.ELEMENT_NODE) return null;
     const boundary = document.createRange();
     boundary.setStart(node, text ? 0 : pos);
@@ -121,8 +111,9 @@ function reveal(range, pane) {
 }
 
 export class DocumentModel {
-  constructor(root) {
+  constructor(root, showSelection) {
     this.html = new TextIndex(root);
+    this.showSelection = showSelection;
   }
 
   clear() {
@@ -131,75 +122,58 @@ export class DocumentModel {
   }
 
   async bindPdf(pdf, viewer, first, end) {
-    this.pages = this.source = this.targetIndex = null;
-    if (!pdf) return this.clear();
+    this.source = this.targetIndex = null;
     this.viewer = viewer;
-    const pages = this.pages = [];
-    let pdfText = "";
-    for (let i = first; i < end; i++) {
-      const page = { number: i + 1, start: pdfText.length };
-      try {
-        const source = await pdf.getPage(page.number);
-        const content = await source.getTextContent({ disableNormalization: true });
-        let raw = "";
-        for (const item of content.items) raw += (item.str ?? "") + (item.hasEOL ? "\n" : "");
-        pdfText += normalized(raw).text.replaceAll(" ", "");
-      } catch (error) {
-        if (this.pages === pages) console.warn("PDF 文本读取失败", page.number, error);
-      }
-      if (this.pages !== pages) return;
-      page.end = pdfText.length;
-      pages.push(page);
+    this.locator = null;
+    if (!pdf) return this.clear();
+    const locator = this.locator = new PdfLocator({}, {
+      isCurrent: () => this.locator === locator,
+      waitForIdle() {}
+    });
+    const source = new PdfConnections(locator, { raw: this.html.raw });
+    const numbers = Array.from({ length: end - first }, (_, i) => first + i + 1);
+    let target;
+    try {
+      target = await locator.indexDocument(pdf, numbers, source);
+    } catch (error) {
+      if (this.locator === locator) console.warn("PDF 文本读取失败", error);
+      return;
     }
-    if (!this.html.starts) this.html.normalize();
-    this.source = new PdfConnections({}, { raw: this.html.text });
-    this.targetIndex = new PdfConnections({}, { raw: pdfText, sourcePages: pages });
-    this.source.connect(this.targetIndex);
+    if (!target || this.locator !== locator) return;
+    source.connect(target);
+    this.source = source;
+    this.targetIndex = target;
     if (this.pending) return this.match(this.pending);
+    this.refresh();
+  }
+
+  refresh(page) {
+    if (this.target) return this.highlight(page);
     const selection = getSelection();
     if (this.selection && selection.rangeCount && selection.getRangeAt(0) === this.selection)
-      this.selectPdf(this.selection);
+      this.showSelection();
   }
 
   match(anchor) {
     this.clear();
     this.pending = anchor;
     if (!this.source) return;
-    const start = lowerBound(this.html.stops, anchor.start + 1);
-    const end = lowerBound(this.html.starts, anchor.start + anchor.quote.length);
-    if (start >= end) return;
-    const target = this.source.locate(this.targetIndex, this.source.entry(start, end));
+    const { start, quote } = anchor;
+    const target = this.source.locate(this.targetIndex, this.source.entry(start, start + quote.length));
     if (!target || target.start >= target.end) return;
-    target.pages = this.pages.filter(p => p.end > target.start && p.start < target.end && p.start < p.end);
+    target.pages = this.targetIndex.pages.filter(p => p.end > target.start && p.start < target.end && p.start < p.end);
     this.target = target;
     this.highlight();
   }
 
   layer(page) {
-    if (page.index?.nodes[0]?.isConnected) return page.index;
-    const root = this.viewer.getPageView(page.number - 1)?.div.querySelector(".textLayer");
-    if (!root?.firstChild) return;
-    const index = new TextIndex(root, true);
-    const text = this.targetIndex.raw.slice(page.start, page.end);
-    if (text !== index.text) {
-      // Keep page offsets in extracted text and point each character at its DOM span.
-      const { parts } = localTextDiff(text.split(""), index.text.split(""), true, 512);
-      if (!parts.some(part => !part.changed)) return;
-      const { starts, stops } = index;
-      index.starts = [];
-      index.stops = [];
-      for (const part of parts) {
-        for (let i = 0; i < part.html.length; i++) {
-          const left = part.targetStart + Math.floor(i * part.pdf.length / part.html.length);
-          const right = part.targetStart + Math.ceil((i + 1) * part.pdf.length / part.html.length);
-          index.starts.push(starts[left] ?? index.raw.length);
-          index.stops.push(stops[right - 1] ?? 0);
-        }
-      }
-      index.text = text;
-    }
-    page.index = index;
-    return index;
+    const view = this.viewer.getPageView(page.number - 1);
+    const layer = view?.div.querySelector(".textLayer");
+    if (!layer?.firstChild || !view.pdfPage || !page.parts.length) return;
+    const nodes = new Map();
+    const { items } = layerFonts(view, layer, () => this.refresh(page.number));
+    for (const [span, item] of items) nodes.set(item, span.firstChild);
+    if (nodes.size) return nodes;
   }
 
   highlight(rendered) {
@@ -209,18 +183,22 @@ export class DocumentModel {
     if (rendered && !pages.some(page => page.number === rendered)) return;
     const ranges = [];
     for (const page of pages) {
-      const index = this.layer(page);
-      if (!index) {
+      const nodes = this.layer(page);
+      if (!nodes) {
         if (!rendered && page === first) this.viewer.currentPageNumber = page.number;
         continue;
       }
-      const a = Math.max(start, page.start) - page.start;
-      const b = Math.min(end, page.end) - page.start;
-      const range = index.range(index.starts[a], index.stops[b - 1]);
-      if (range) ranges.push(range);
+      for (const part of page.parts) {
+        if (part.end <= start || part.start >= end) continue;
+        const node = nodes.get(part.item);
+        const range = document.createRange();
+        range.setStart(node, Math.max(0, start - part.start));
+        range.setEnd(node, Math.min(end, part.end) - part.start);
+        ranges.push(range);
+      }
     }
     CSS.highlights.set("counterpart", new Highlight(...ranges));
-    if (ranges.length && first.index && (!rendered || rendered === first.number))
+    if (ranges.length && (!rendered || rendered === first.number))
       reveal(ranges[0], document.querySelector(".pdf-stage"));
   }
 
@@ -235,25 +213,28 @@ export class DocumentModel {
 
   selectPdf(range) {
     this.clear();
-    if (!this.source) {
-      this.selection = range;
-      return;
+    this.selection = range;
+    if (!this.source) return;
+    let start = Infinity, end = -1;
+    for (const page of this.targetIndex.pages) {
+      const view = this.viewer.getPageView(page.number - 1);
+      if (!view?.div.isConnected || !range.intersectsNode(view.div)) continue;
+      const nodes = this.layer(page);
+      if (!nodes) continue;
+      for (const part of page.parts) {
+        const node = nodes.get(part.item);
+        if (!range.intersectsNode(node)) continue;
+        const a = node === range.startContainer ? part.start + range.startOffset : part.start;
+        const b = node === range.endContainer ? part.start + range.endOffset : part.end;
+        if (a >= b) continue;
+        start = Math.min(start, a);
+        end = Math.max(end, b);
+      }
     }
-    const boundary = (node, offset, first) => {
-      const root = node.nodeType === Node.TEXT_NODE ? node.parentElement : node;
-      const number = Number(root.closest(".page")?.dataset.pageNumber);
-      const page = this.pages[number - this.pages[0].number];
-      const index = page && this.layer(page);
-      const pos = index?.offset(node, offset);
-      if (pos == null) return;
-      return page.start + (first ? lowerBound(index.stops, pos + 1) : lowerBound(index.starts, pos));
-    };
-    const start = boundary(range.startContainer, range.startOffset, true);
-    const end = boundary(range.endContainer, range.endOffset, false);
-    if (start == null || end == null || start >= end) return;
+    if (start >= end) return;
     const mapped = this.source.locate(this.targetIndex, this.targetIndex.entry(start, end), true);
     if (!mapped) return;
-    const a = this.html.starts[mapped.start], b = this.html.stops[mapped.end - 1];
+    const { start: a, end: b } = mapped;
     const match = this.html.range(a, b);
     if (!match) return;
     CSS.highlights.set("counterpart", new Highlight(match));
@@ -261,3 +242,10 @@ export class DocumentModel {
     return this.html.anchor(a, b);
   }
 }
+
+// The reader supplies raw text directly and has no review menu or editor overlays.
+window.MewEditorCore = { DocumentModel };
+window.ReplacementReview = { register: () => () => {} };
+window.ReviewHighlights = { create: () => ({ clearMarks() {}, dispose() {} }) };
+await import("./pdfdiff/pdf-review-provider.js");
+const { PdfLocator, layerFonts } = await window.PdfReviewReady;

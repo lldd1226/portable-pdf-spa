@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
 import { user, root, volumes } from "./home.js?v=7";
 import { copyText } from "./reader-ui.js?v=13";
-import { rectAtPoint, rangeContent } from "./document.js?v=4";
+import { rectAtPoint, rangeContent } from "./document.js?v=5";
 
 const panel = document.querySelector("#notes");
 const list = panel.querySelector(".note-list");
